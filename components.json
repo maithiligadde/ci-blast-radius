@@ -1,0 +1,7 @@
+{
+  "textclean": { "needs": [] },
+  "pricing":   { "needs": [] },
+  "invoices":  { "needs": ["textclean", "pricing"] },
+  "email":     { "needs": ["invoices"] },
+  "search":    { "needs": ["textclean"] }
+}
