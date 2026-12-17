@@ -4,12 +4,20 @@ Customers search the menu, place an order, and get a confirmation email with
 the invoice line. Every step of that is one of the five parts in components/.
 
     python3 app.py               open http://localhost:8000
-    python3 app.py --port 8001   a second copy (the canary will need one)
+    python3 app.py --port 8001 --label canary   a second copy (the canary will need one)
+
+Every order is logged as one JSON line in logs/orders.jsonl: what was asked for,
+what was charged, how it ended and how long it took. Customer names are not
+logged. python3 order_report.py reads it.
 """
 
 import argparse
 import json
+import threading
+import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from components.email.email_text import email_body
@@ -19,6 +27,25 @@ from components.search.search import find
 from components.textclean.textclean import clean
 
 MENU = {"Green Tea": 50, "Masala Chai": 40, "Lemon Tea": 45, "Coffee": 60}
+OUTCOMES = {200: "ok", 400: "bad_request", 404: "not_on_menu", 500: "server_error"}
+LOG = {"file": "logs/orders.jsonl", "label": "live", "lock": threading.Lock()}
+
+
+def log_order(ask, status, body, started):
+    """Write one line per order. No customer names: the log is for the shop's health."""
+    record = {
+        "time": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+        "version": LOG["label"],
+        "asked_for": ask.get("item", ""),
+        "item": body.get("item"),
+        "quantity": body.get("quantity"),
+        "total": body.get("total"),
+        "status": status,
+        "outcome": OUTCOMES.get(status, "other"),
+        "ms": round((time.perf_counter() - started) * 1000, 1),
+    }
+    with LOG["lock"], open(LOG["file"], "a") as log:
+        log.write(json.dumps(record) + "\n")
 
 
 def search(ask):
@@ -87,6 +114,7 @@ for (const [form, path, out] of [["s", "/search", "so"], ["o", "/order", "oo"]])
 
 class Shop(BaseHTTPRequestHandler):
     def do_GET(self):
+        started = time.perf_counter()
         url = urlparse(self.path)
         if url.path == "/":
             return self.reply(200, PAGE.encode(), "text/html; charset=utf-8")
@@ -101,6 +129,8 @@ class Shop(BaseHTTPRequestHandler):
                 # A crashing part becomes a server error: the canary counts these.
                 self.log_error("%s failed: %r", url.path, error)
                 status, body = 500, {"error": "Something went wrong."}
+            if url.path == "/order":
+                log_order(ask, status, body, started)
         self.reply(status, json.dumps(body).encode(), "application/json")
 
     def reply(self, status, data, kind):
@@ -114,7 +144,12 @@ class Shop(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8000)
-    port = parser.parse_args().port
+    parser.add_argument("--label", default="live", help="which version this copy is, for the log")
+    parser.add_argument("--log", default=str(Path(__file__).resolve().parent / "logs" / "orders.jsonl"), help="where to write the order log")
+    args = parser.parse_args()
+    port = args.port
+    LOG.update(file=args.log, label=args.label)
+    Path(args.log).parent.mkdir(parents=True, exist_ok=True)
     server = ThreadingHTTPServer(("127.0.0.1", port), Shop)
     print(f"Tea shop open on http://localhost:{port}  (Ctrl+C to close)")
     try:
