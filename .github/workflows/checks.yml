@@ -1,0 +1,75 @@
+# Step 2: checks run on every change, without anyone remembering to run them.
+#
+# - parts:  reads components.json, so the list of parts lives in one place.
+# - test:   one job per part. fail-fast is off, so one broken part never
+#           cancels the others' checks.
+# - gate:   on pull requests, ship what's safe: main is live, the pull
+#           request's changed parts are the release, with the live check.
+#
+# Security choices:
+# - Actions are pinned to exact commits, not tags. A tag can be moved to
+#   other code; that is how the tj-actions attack spread in 2025.
+# - The workflow's token can only read the repo.
+# - checkout does not leave the token behind for later steps.
+# - Values from GitHub go through env, never straight into a shell command.
+
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  parts:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.read.outputs.list }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: read
+        run: echo "list=$(python3 -c 'import json; print(json.dumps(list(json.load(open("components.json")))))')" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: parts
+    name: test ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.parts.outputs.list) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: run this part's tests
+        env:
+          PART: ${{ matrix.part }}
+        run: python -m unittest discover -s "components/$PART" -t . -v
+
+  gate:
+    if: github.event_name == 'pull_request'
+    name: ship what's safe
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: decide what ships
+        env:
+          BASE: ${{ github.base_ref }}
+        run: python build_after.py --changed-since "origin/$BASE"
