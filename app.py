@@ -23,11 +23,10 @@ from urllib.parse import parse_qs, urlparse
 from components.email.email_text import email_body
 from components.invoices.invoices import invoice_line
 from components.pricing.pricing import total
-from components.search.search import find
-from components.textclean.textclean import clean
+from components.search.search import find, find_one
 
 MENU = {"Green Tea": 50, "Masala Chai": 40, "Lemon Tea": 45, "Coffee": 60}
-OUTCOMES = {200: "ok", 400: "bad_request", 404: "not_on_menu", 500: "server_error"}
+OUTCOMES = {200: "ok", 400: "bad_request", 404: "not_on_menu", 409: "which_one", 500: "server_error"}
 LOG = {"file": "logs/orders.jsonl", "label": "live", "lock": threading.Lock()}
 
 
@@ -54,8 +53,10 @@ def search(ask):
 
 
 def order(ask):
-    """pricing + invoices + email (+ textclean): price it, invoice it, confirm it."""
-    item = next((name for name in MENU if clean(name) == clean(ask.get("item", ""))), None)
+    """search + pricing + invoices + email: find it, price it, invoice it, confirm it."""
+    item, choices = find_one(ask.get("item", ""), list(MENU))
+    if item is None and choices:
+        return 409, {"error": "Which one: " + " or ".join(choices) + "?", "choices": choices}
     if item is None:
         return 404, {"error": "That isn't on the menu."}
     try:
@@ -93,7 +94,7 @@ pre{background:#f3f5fb;padding:12px;border-radius:8px;white-space:pre-wrap;min-h
 <h2>Find a tea</h2><small>Parts used: search, textclean</small>
 <form id="s"><input name="q" value="  GREEN " aria-label="Search"><button>Search</button></form>
 <pre id="so"></pre>
-<h2>Place an order</h2><small>Parts used: pricing, invoices, email, textclean</small>
+<h2>Place an order</h2><small>Parts used: search, pricing, invoices, email, textclean</small>
 <form id="o"><input name="name" value="Asha" aria-label="Your name">
 <input name="item" value="Green Tea" aria-label="Item">
 <input name="quantity" type="number" min="1" value="3" aria-label="Quantity">
@@ -104,7 +105,10 @@ for (const [form, path, out] of [["s", "/search", "so"], ["o", "/order", "oo"]])
   document.getElementById(form).addEventListener("submit", async (e) => {
     e.preventDefault();
     const r = await fetch(path + "?" + new URLSearchParams(new FormData(e.target)));
-    document.getElementById(out).textContent = r.status + "\\n" + JSON.stringify(await r.json(), null, 2);
+    const body = await r.json();
+    const when = new Date().toLocaleTimeString();
+    const says = body.error ? body.error : body.email ? "Ordered: " + body.invoice : "Found: " + (body.items.join(", ") || "nothing");
+    document.getElementById(out).textContent = when + "  " + says + "\\n\\n" + r.status + " " + JSON.stringify(body, null, 2);
   });
 }
 </script>
