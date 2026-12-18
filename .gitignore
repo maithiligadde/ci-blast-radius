@@ -6,3 +6,4 @@ logs/
 data/
 analysis/raw/
 evals/results/
+.venv/

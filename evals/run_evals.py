@@ -79,7 +79,8 @@ def ask(case, run, claude):
     try:
         result = diagnose.diagnose(case["diff"], case["logs"], claude)
     except Exception as error:   # one bad call is a wrong answer, not a crashed eval
-        result = {"answer": None, "stop_reason": f"error: {type(error).__name__}: {error}",
+        cause = f" (caused by {type(error.__cause__).__name__}: {error.__cause__})" if error.__cause__ else ""
+        result = {"answer": None, "stop_reason": f"error: {type(error).__name__}: {error}{cause}",
                   "model": diagnose.MODEL, "seconds": 0,
                   "usage": dict.fromkeys(("input_tokens", "output_tokens", "cache_creation_input_tokens",
                                           "cache_read_input_tokens"), 0)}
