@@ -2,9 +2,11 @@
 # ship. run_evals.py fails if any bar is missed, so a prompt edit that makes
 # the diagnoser worse is blocked like a failing test.
 #
-# The budget numbers are a first guess until the first real run measures
-# them; then they are set a little above what was measured, so a change that
-# suddenly costs much more is caught.
+# The budget numbers are set a little above the first full run (18 Dec 2026:
+# 6,356 tokens per call on average, 9,292 at most, p95 2.2 s, $1.55 for 57
+# calls), so a change that suddenly costs much more is caught. Seconds get
+# more room: the API's speed varies with load, and a slow afternoon must not
+# fail the evals like a flaky test.
 
 runs_per_case = 3
 
@@ -18,9 +20,9 @@ consistency_min = 0.9    # cases where all runs gave the same culprit, kind and 
 ship_call_consistency_min = 1.0   # cases where all runs agreed on ship or not: this one must never wobble
 
 [budget]
-tokens_per_call_max = 12000   # input + output, thinking included
-p95_seconds_max = 60
-cost_per_run_max_usd = 3.00   # one full run: every case, runs_per_case times
+tokens_per_call_max = 8000    # average of input + output, thinking included
+p95_seconds_max = 10
+cost_per_run_max_usd = 2.00   # one full run: every case, runs_per_case times
 
 # US dollars per million tokens, from the Claude pricing table (Nov 2026).
 # Cache writes cost 1.25x input, cache reads 0.1x.
