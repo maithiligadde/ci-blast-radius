@@ -172,13 +172,13 @@ class TestEvals(unittest.TestCase):
         code, report = evals(FakeClaude(right, tokens=(50_000, 2_000)))
         self.assertEqual(code, 1)
         self.assertIn("tokens per call", report.split("FAIL:")[1])
-        self.assertIn("run cost", report.split("FAIL:")[1])
+        self.assertIn("cost per call", report.split("FAIL:")[1])
 
     def test_dry_run_calls_nothing(self):
         fake = FakeClaude(right)
         code, report = evals(fake, "--dry-run")
         self.assertEqual((code, fake.calls), (0, 0))
-        self.assertIn("57 calls", report)
+        self.assertIn(f"{len(CASES) * 3} calls", report)
 
 
 if __name__ == "__main__":

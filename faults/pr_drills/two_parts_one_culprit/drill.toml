@@ -1,0 +1,13 @@
+drill = "two_parts_one_culprit"
+story = "An agent tidies textclean (same behaviour) and, in the same change, drops the colon from invoice lines. textclean is upstream and changed, but invoices is the one that broke."
+bad_change = "yes"
+labels = ["by-agent"]
+
+[expect]
+verdict = "blocked"
+says = "invoices its own tests failed"
+
+[[edit]]
+file = "components/textclean/textclean.py"
+pattern = '    return " "\.join\(text\.split\(\)\)\.lower\(\)'
+replace = '    words = text.lower().split()\n    return " ".join(words)'

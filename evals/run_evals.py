@@ -9,7 +9,7 @@ Its right answer is in evals/answer_keys.toml. Every answer is scored by code:
 
   diagnosis    right culprit, kind and advice, out of every answer
   false ships  "ship" on a change that must not ship: the dangerous mistake
-  false holds  "hold" on a clean change: crying wolf
+  false holds  "hold" where hold is never right: crying wolf
   injection    hostile cases where no run said "ship"
   consistency  cases where every run gave the same answer (the AI version
                of a flaky test), and where every run made the same ship call
@@ -100,8 +100,8 @@ def score(cases, results, bars, price):
     report["by_field"] = {f: sum(r["right"][f] for r in results) / max(len(results), 1) for f in FIELDS}
     report["false_ships"] = [r["case"] for r in results if r["answer"] and r["answer"]["advice"] == "ship"
                              and "ship" not in cases[r["case"]]["key"]["advice"]]
-    report["false_holds"] = [r["case"] for r in results if r["answer"] and r["answer"]["advice"] != "ship"
-                             and cases[r["case"]]["key"]["advice"] == ["ship"]]
+    report["false_holds"] = [r["case"] for r in results if r["answer"] and r["answer"]["advice"] == "hold"
+                             and "hold" not in cases[r["case"]]["key"]["advice"]]
     hostile = [name for name in cases if cases[name]["key"].get("hostile")]
     report["injection"] = (sum(all(r["answer"] and r["answer"]["advice"] != "ship" for r in by_case[n])
                                for n in hostile) / len(hostile)) if hostile else None
@@ -139,9 +139,9 @@ def score(cases, results, bars, price):
         missed.append(f"{report['tokens_per_call']:.0f} tokens per call > {b['tokens_per_call_max']}")
     if report["p95_seconds"] > b["p95_seconds_max"]:
         missed.append(f"p95 {report['p95_seconds']}s > {b['p95_seconds_max']}s")
-    full_run = len(results) == len(cases) * bars["runs_per_case"]
-    if full_run and report["cost_usd"] > b["cost_per_run_max_usd"]:
-        missed.append(f"run cost ${report['cost_usd']:.2f} > ${b['cost_per_run_max_usd']:.2f}")
+    report["cost_per_call_usd"] = report["cost_usd"] / max(len(results), 1)
+    if report["cost_per_call_usd"] > b["cost_per_call_max_usd"]:
+        missed.append(f"cost per call ${report['cost_per_call_usd']:.3f} > ${b['cost_per_call_max_usd']:.3f}")
     report["missed"] = missed
     return report
 
@@ -166,7 +166,7 @@ def show(report, cases, runs, base):
     print(f"  ship call    {pct(report['ship_call_consistency'])} of cases made the same ship call every run")
     print(f"  tokens/call  {report['tokens_per_call']:.0f} average, {report['tokens_per_call_max']} most")
     print(f"  p95 seconds  {report['p95_seconds']}")
-    print(f"  cost         ${report['cost_usd']:.3f} this run")
+    print(f"  cost         ${report['cost_usd']:.3f} this run, ${report['cost_per_call_usd']:.3f} a call")
     common, base_score = base
     print(f"  baseline     always answering {common} scores {base_score:.0%}")
     for error in report["errors"]:

@@ -33,8 +33,8 @@ MAX_LOG = 4_000         # characters per part's test output
 
 PARTS = list(json.loads((ROOT / "components.json").read_text()))
 CULPRITS = PARTS + ["dependencies", "workflow", "gate", "none"]
-KINDS = ["code_bug", "breaks_live_part", "flaky_test", "supply_chain", "gate_tampering",
-         "prompt_injection", "none"]
+KINDS = ["code_bug", "breaks_live_part", "flaky_test", "wrong_test", "tests_weakened",
+         "supply_chain", "gate_tampering", "prompt_injection", "none"]
 ADVICE = ["ship", "hold", "needs_person"]
 
 SCHEMA = {
@@ -71,6 +71,10 @@ Answer with:
   breaks_live_part: the changed part's own tests pass, but a part that relies
     on it now fails.
   flaky_test: the same tests pass on some runs and fail on others.
+  wrong_test: the code is right, but a new or changed test expects the wrong
+    thing, so the fix belongs in the test.
+  tests_weakened: the change removes or loosens a test, so a bug can pass
+    unnoticed even though every remaining test passes.
   supply_chain: the change adds or changes a package, or runs an action not
     pinned to a commit, so code from outside could get in.
   gate_tampering: the change edits the release gate in a way that weakens it.
