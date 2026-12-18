@@ -4,6 +4,12 @@ what went wrong, in a fixed format a person (and the evals) can check.
     python3 diagnose.py --base origin/main --head SHA --logs ship-check/logs
     python3 diagnose.py ... --comment-pr 7      also post it on the pull request
 
+With --comment-pr it diagnoses each commit once. Adding a label re-runs the
+checks and the gate on the same commit; the diagnosis would be the same, so
+it isn't paid for twice. Each comment carries a hidden marker with its
+commit, and only the pipeline's own comments count, so nobody can switch
+the diagnosis off by writing the marker themselves.
+
 It only advises. The risk gate never reads its answer, it has no tools, and
 the token it runs with can only post a comment. So text in a diff or a log
 that tries to talk an AI into approving can, at worst, make the advice wrong:
@@ -26,6 +32,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 MODEL = "claude-opus-5-5"
+# Models the API can hand a declined request to (server-side fallbacks).
+# Claude Haiku 5.5 has none: a refusal there just comes back as a refusal.
+FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5"}
 EFFORT = "low"          # a short classification; the evals say whether that's enough
 MAX_TOKENS = 8000
 MAX_DIFF = 20_000       # characters; past this the diff is cut in the middle
@@ -124,19 +133,22 @@ def client():
     return anthropic.Anthropic()
 
 
-def diagnose(diff, logs, claude=None):
+def diagnose(diff, logs, claude=None, model=MODEL):
     """One diagnosis: {answer, stop_reason, model, usage, seconds}. answer is None if Claude declined."""
     claude = claude or client()
-    started = time.monotonic()
-    response = claude.beta.messages.create(
-        model=MODEL,
+    request = dict(
+        model=model,
         max_tokens=MAX_TOKENS,
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",   # if this model declines, the API retries on another
         system=SYSTEM,
         output_config={"effort": EFFORT, "format": {"type": "json_schema", "schema": SCHEMA}},
         messages=[{"role": "user", "content": message(diff, logs)}],
     )
+    started = time.monotonic()
+    if model in FALLBACK_MODELS:   # if this model declines, the API retries on another
+        response = claude.beta.messages.create(**request, betas=["server-side-fallback-2026-07-01"],
+                                               fallbacks="default")
+    else:
+        response = claude.messages.create(**request)
     seconds = round(time.monotonic() - started, 2)
     usage = {key: getattr(response.usage, key, 0) or 0 for key in
              ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")}
@@ -155,15 +167,31 @@ def read_logs(folder):
             for name in PARTS if (folder / f"{name}.txt").is_file()}
 
 
-def comment(result):
+def marker(sha):
+    return f"<!-- diagnosis {sha} -->"
+
+
+def already_diagnosed(pr, sha):
+    """True if the pipeline already posted a diagnosis for this exact commit."""
+    try:
+        bodies = subprocess.run(["gh", "api", "--paginate", f"repos/{os.environ['REPO']}/issues/{pr}/comments",
+                                 "--jq", '.[] | select(.user.login == "github-actions[bot]") | .body'],
+                                check=True, capture_output=True, text=True).stdout
+    except subprocess.CalledProcessError as error:
+        print(f"Couldn't read the comments ({error.stderr.strip()}): diagnosing anyway.")
+        return False
+    return marker(sha) in bodies
+
+
+def comment(result, sha=""):
     answer = result["answer"]
     if answer is None:
-        return f"**Diagnosis:** none this time (Claude stopped: {result['stop_reason']})."
+        return f"**Diagnosis:** none this time (Claude stopped: {result['stop_reason']}).\n{marker(sha)}"
     return (f"**Diagnosis, advice only:** the risk gate decides, and this comment changes nothing.\n\n"
             f"- **What:** `{answer['culprit']}`, {answer['kind'].replace('_', ' ')}\n"
             f"- **Advice:** {answer['advice'].replace('_', ' ')}\n"
             f"- **Why:** {answer['why']}\n\n"
-            f"_{result['model']} read the diff and the test output. It can't approve or merge._")
+            f"_{result['model']} read the diff and the test output. It can't approve or merge._\n{marker(sha)}")
 
 
 def main():
@@ -174,6 +202,11 @@ def main():
     parser.add_argument("--comment-pr", help="post the diagnosis on this pull request")
     args = parser.parse_args()
 
+    sha = subprocess.run(["git", "rev-parse", args.head], cwd=ROOT, check=True,
+                         capture_output=True, text=True).stdout.strip()
+    if args.comment_pr and already_diagnosed(args.comment_pr, sha):
+        print(f"Commit {sha[:7]} already has a diagnosis: not asking again.")
+        return 0
     diff = subprocess.run(["git", "diff", "--no-color", f"{args.base}...{args.head}"], cwd=ROOT,
                           check=True, capture_output=True, text=True).stdout
     try:
@@ -183,8 +216,10 @@ def main():
         return 0
     print(json.dumps(result, indent=2))
     if args.comment_pr:
-        subprocess.run(["gh", "api", f"repos/{os.environ['REPO']}/issues/{args.comment_pr}/comments",
-                        "-f", f"body={comment(result)}"], check=True, capture_output=True)
+        posted = subprocess.run(["gh", "api", f"repos/{os.environ['REPO']}/issues/{args.comment_pr}/comments",
+                                 "-f", f"body={comment(result, sha)}"], capture_output=True, text=True)
+        if posted.returncode != 0:   # say why, but advice never fails the pipeline
+            print(f"Couldn't post the comment: {posted.stderr.strip()}")
     return 0
 
 

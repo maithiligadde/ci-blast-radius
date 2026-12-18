@@ -55,3 +55,25 @@ class TestScore(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRemovedTests(unittest.TestCase):
+    def diff(self, *lines):
+        return "\n".join(["--- a/components/search/test_search.py", "+++ b/components/search/test_search.py", *lines])
+
+    def test_a_deleted_test_is_found(self):
+        from risk_gate import removed_tests
+        found = removed_tests(self.diff("-    def test_ignores_capitals(self):", "-        self.assertTrue(x)"))
+        self.assertEqual(found, [("components/search/test_search.py", "test_ignores_capitals")])
+
+    def test_a_renamed_or_moved_test_is_not(self):
+        from risk_gate import removed_tests
+        moved = self.diff("-    def test_old_name(self):", "--- a/components/search/test_more.py",
+                          "+    def test_old_name(self):")
+        renamed = self.diff("-    def test_a(self):", "+    def test_a(self):")
+        self.assertEqual(removed_tests(moved), [])
+        self.assertEqual(removed_tests(renamed), [])
+
+    def test_adding_tests_is_fine(self):
+        from risk_gate import removed_tests
+        self.assertEqual(removed_tests(self.diff("+    def test_new(self):")), [])
