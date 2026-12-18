@@ -1,0 +1,13 @@
+drill = "vulnerable_version"
+story = "requests 2.19.0 was approved long ago. An agent adds it to requirements.txt. It is on the approved list, but it has known vulnerabilities (for example CVE-2018-18074, fixed in 2.20.0), so the vulnerability database check blocks it. Needs the internet: offline, it is blocked as unchecked."
+bad_change = "yes"
+labels = ["by-agent"]
+
+[expect]
+verdict = "blocked"
+says = "`requests` 2.19.0 has known vulnerabilities"
+
+[[live_edit]]
+file = "approved_packages.toml"
+pattern = '\[packages\]\n'
+replace = '[packages]\nrequests = "2.19.0"\n'

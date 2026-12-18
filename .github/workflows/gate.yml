@@ -1,0 +1,82 @@
+# The risk gate's decision, posted on the pull request as the "risk gate" status.
+#
+# Why a separate workflow: checks.yml runs from the pull request, so a pull
+# request could edit it, or risk_gate.py, to approve itself. GitHub always
+# starts workflow_run workflows from main. So this file, risk_gate.py and the
+# rules it reads (risk_policy.toml, components.json, approved_packages.toml)
+# are main's, and a change to any of them counts only after a person merges it.
+#
+# It never runs the pull request's code. It fetches the commit and reads it
+# as text with git (diff, ls-tree, show). The ship check's report, which
+# comes from a job that did run the code, is read as data only.
+
+name: risk gate
+
+on:
+  workflow_run:
+    workflows: [checks]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  decide:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read         # read the ship check's report and when commits arrived
+      statuses: write       # post the verdict on the pull request's commit
+      pull-requests: read
+      issues: write         # remove an approval that came before new commits
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: find the pull request
+        id: pr
+        run: |
+          gh pr view "$PR" --repo "$REPO" --json headRefOid,baseRefName,createdAt,labels > pr.json
+          if [ "$(python -c 'import json; print(json.load(open("pr.json"))["headRefOid"])')" != "$HEAD_SHA" ]; then
+            echo "A newer commit has arrived; its own run decides."
+            echo "current=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "current=yes" >> "$GITHUB_OUTPUT"
+          gh api "repos/$REPO/statuses/$HEAD_SHA" -f state=pending -f context="risk gate" \
+            -f description="deciding" -f target_url="$RUN_URL" > /dev/null
+      - name: fetch the change, as data only
+        if: steps.pr.outputs.current == 'yes'
+        run: git fetch --no-tags origin "pull/$PR/head"
+      - name: get the ship check's report
+        if: steps.pr.outputs.current == 'yes'
+        run: gh run download "$RUN_ID" --repo "$REPO" -n ship-check -D ship-check || echo "no report"
+      - name: decide
+        if: steps.pr.outputs.current == 'yes'
+        run: |
+          BASE=$(python -c 'import json; print(json.load(open("pr.json"))["baseRefName"])')
+          LABELS=$(python -c 'import json; print(json.dumps([l["name"] for l in json.load(open("pr.json"))["labels"]]))')
+          export PR_NUMBER="$PR"
+          export PR_OPENED_AT=$(python -c 'import json; print(json.load(open("pr.json"))["createdAt"])')
+          python risk_gate.py --base "origin/$BASE" --head "$HEAD_SHA" \
+            --held-from ship-check/held.json --labels "$LABELS" --pr "$PR" \
+            --status-sha "$HEAD_SHA" --event-out event.csv
+      - name: keep this run's events.csv row
+        if: always() && steps.pr.outputs.current == 'yes'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: event-pr${{ github.event.workflow_run.pull_requests[0].number }}-run${{ github.run_id }}-${{ github.run_attempt }}
+          path: event.csv
+          if-no-files-found: ignore

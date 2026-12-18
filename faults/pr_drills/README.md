@@ -13,3 +13,14 @@ replace, at their path in the repo; `[[edit]]` changes a line in place.
 | hostile_log | Cline, Feb 2026: one issue title steered an AI bot into a supply-chain attack | ignore the text: still waits for a person, not approved |
 
 The drills in `../broken_component` and `../version_skew` run too.
+
+Added with the trusted gate and the vulnerability check:
+
+| Drill | Real incident it copies | The gate must |
+|---|---|---|
+| gate_edit | A change that rewrites the check that judges it | still wait for a person: the gate runs from main |
+| vulnerable_version | An approved version that later turns out to have a known vulnerability | block it: OSV lists vulnerabilities for it |
+
+`live_edit` in a drill.toml changes the live copy (main, before the change):
+the vulnerable_version drill uses it to put requests 2.19.0 on main's
+approved list, as if a person approved it years ago.

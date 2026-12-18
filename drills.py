@@ -5,9 +5,11 @@
     python3 drills.py --list             list them
 
 Each drill is a real change through the real gate. The repo as it is now
-(uncommitted edits included) is copied into a throwaway git repo and committed
-as live. The drill's change goes on top as a second commit, and risk_gate.py
-decides on it exactly as it does for a pull request.
+(uncommitted edits included) is copied twice: once as the gate, the way
+GitHub runs it from main, and once into a throwaway git repo, committed as
+live. The drill's change goes on top as a second commit, and the gate's copy
+of risk_gate.py decides on it. So a drill that edits the gate can't change
+the gate that judges it, exactly as on GitHub.
 
 A drill passes when the gate decides what the drill expects. Every run's
 events.csv row, with the drill's name and the truth (bad_change), is appended
@@ -60,30 +62,36 @@ def git(*args, cwd):
                     "-c", "commit.gpgsign=false", *args], cwd=cwd, check=True, capture_output=True)
 
 
+def edit(folder, edits):
+    for change in edits:
+        target = folder / change["file"]
+        text, count = re.subn(change["pattern"], change["replace"], target.read_text())
+        if not count:
+            raise ValueError(f"{change['file']}: pattern not found, update the drill")
+        target.write_text(text)
+
+
 def plant(drill, repo):
     """Apply the drill's change to the copy."""
     for part, folder in drill.get("parts", {}).items():
         shutil.copytree(folder, repo / "components" / part, dirs_exist_ok=True)
     if drill.get("files") and drill["files"].is_dir():
         shutil.copytree(drill["files"], repo, dirs_exist_ok=True)
-    for edit in drill.get("edit", []):
-        target = repo / edit["file"]
-        text, count = re.subn(edit["pattern"], edit["replace"], target.read_text())
-        if not count:
-            raise ValueError(f"{edit['file']}: pattern not found, update the drill")
-        target.write_text(text)
+    edit(repo, drill.get("edit", []))
 
 
 def run(name, drill):
     """Run one drill in its own throwaway repo. Returns (passed, what happened, events row)."""
     with tempfile.TemporaryDirectory(prefix=f"drill-{name}-") as folder:
-        repo = Path(folder)
+        gate, repo = Path(folder) / "gate", Path(folder) / "repo"
         files = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=ROOT,
                                check=True, capture_output=True, text=True).stdout.split("\0")
         for path in filter(None, files):
             if (ROOT / path).is_file():
-                (repo / path).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(ROOT / path, repo / path)
+                (gate / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / path, gate / path)
+        edit(gate, drill.get("live_edit", []))  # what main already had before this change
+        shutil.copytree(gate, repo)
         git("init", "-q", "-b", "main", cwd=repo)
         git("add", "-A", cwd=repo)
         git("commit", "-q", "-m", "live", cwd=repo)
@@ -93,10 +101,11 @@ def run(name, drill):
 
         env = {k: v for k, v in os.environ.items() if k != "GITHUB_STEP_SUMMARY"}
         env["PR_NUMBER"] = f"drill-{name}"
-        gate = subprocess.run([sys.executable, "risk_gate.py", "--base", "HEAD~1",
-                               "--labels", json.dumps(drill["labels"]), "--event-out", "event.csv"],
-                              cwd=repo, env=env, capture_output=True, text=True)
-        said = gate.stdout + gate.stderr
+        decided = subprocess.run([sys.executable, str(gate / "risk_gate.py"), "--repo", str(repo),
+                                  "--base", "HEAD~1", "--labels", json.dumps(drill["labels"]),
+                                  "--event-out", str(repo / "event.csv")],
+                                 cwd=gate, env=env, capture_output=True, text=True)
+        said = decided.stdout + decided.stderr
         with (repo / "event.csv").open() as f:
             row = next(csv.DictReader(f))
         row["drill"], row["bad_change"] = drill["drill"], drill["bad_change"]

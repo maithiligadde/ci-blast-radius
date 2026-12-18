@@ -1,36 +1,49 @@
 """Step 3, the risk gate: for one pull request, decide whether it ships on its
 own, waits for a person, or is blocked. Writes one events.csv row per run.
 
-    python3 risk_gate.py --base main
-    python3 risk_gate.py --base origin/main --labels '["by-agent"]' --event-out row.csv
+    python3 risk_gate.py --base main                          test and decide, here
+    python3 risk_gate.py --base origin/main --held-to held.json   ship check only
+    python3 risk_gate.py --base origin/main --head SHA --held-from held.json --pr 7
 
-1. Ship what's safe (build_after.py) runs first. If a changed part can't
-   ship, the pull request is blocked.
+1. Ship check: ship what's safe (build_after.py) runs the change's tests. If
+   a changed part can't ship, the pull request is blocked.
 2. Otherwise it gets a score from size, reach, who wrote it and whether
    tests changed with the code. The points and the cutoff are in
    risk_policy.toml.
 3. Some files always wait for a person, whatever the score. The score can
    add a reviewer, never remove one.
-4. The supply-chain check (supply_chain.py) blocks a package nobody approved
-   and a workflow action that isn't pinned to a commit.
-5. A person approves by adding the risk-approved label. New commits after
-   that remove the label, so an approval never covers code it didn't see.
+4. The supply-chain check (supply_chain.py) blocks a package nobody approved,
+   a version with a known vulnerability, and an action not pinned to a commit.
+5. A person approves by adding the risk-approved label. It only counts if it
+   was added after the newest commit reached GitHub, so an approval never
+   covers code the person didn't see.
+
+On GitHub the decision never runs the code it judges. The ship check runs
+the pull request's tests in its own job and only reports what it found. The
+decision runs from main (gate.yml), reads the change from git as text, and
+uses main's rules: this file, risk_policy.toml, components.json and
+approved_packages.toml. A change to any of them takes effect only after a
+person merges it.
 """
 
 import argparse
 import csv
 import json
 import os
+import re
+import subprocess
 import sys
 import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 
 from build_after import live_check, relies_on
-from build_before import NAMES, ROOT, git, release_from_git
-from supply_chain import problems as supply_chain_problems
+from build_before import NAMES, REPO, ROOT, git, release_from_git
+from supply_chain import load_approved, problems as supply_chain_problems
 
+# Every rule is read before anything from the change under review runs.
 POLICY = tomllib.loads((ROOT / "risk_policy.toml").read_text())
+APPROVED_PACKAGES = load_approved(ROOT)
 COLUMNS = ["change_id", "opened_at", "author", "agent_name", "parts_touched", "files_changed",
            "lines_added", "lines_deleted", "touches_sensitive", "blast_radius", "tests_passed",
            "risk_score", "verdict", "person_decision", "canary", "shipped_at", "drill",
@@ -80,35 +93,96 @@ def score(changes, labels, policy=POLICY):
     return min(100, sum(p for _, p, _ in why)), why
 
 
-def changed_lines(base):
+def changed_lines(base, head="HEAD"):
     changes = {}
-    for line in git("diff", "--numstat", "--no-renames", f"{base}...HEAD").splitlines():
+    for line in git("diff", "--numstat", "--no-renames", f"{base}...{head}").splitlines():
         added, deleted, path = line.split("\t", 2)
         changes[path] = (int(added) if added != "-" else 0, int(deleted) if deleted != "-" else 0)
     return changes
 
 
+def files_at(head):
+    """The change's files, read from git as text: never checked out, never run."""
+    paths = [p for p in git("ls-tree", "-r", "--name-only", "-z", head).split("\0") if p]
+    return paths, lambda path: git("show", f"{head}:{path}")
+
+
+def ship_check(base):
+    """Run the change's tests. Returns {part: reason} for changed parts that can't ship."""
+    release = release_from_git(base)
+    verdicts = live_check(release)
+    return {name: verdicts[name] for name in release if verdicts[name] != "ships"}
+
+
+def held_from(path):
+    """Read the ship check's report. Its job ran the change's code, so it is
+    data from an untrusted source: only short {part: reason} text is accepted."""
+    try:
+        data = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return {"ship check": "did not report"}
+    if not isinstance(data, dict) or not all(
+            isinstance(k, str) and re.fullmatch(r"[a-z_]{1,40}", k) and isinstance(v, str)
+            for k, v in data.items()):
+        return {"ship check": "sent a report the gate can't read"}
+    return {k: re.sub(r"[^\w ,.()-]", "", v)[:120] for k, v in data.items()}
+
+
+def gh(path, jq, paginate=False):
+    out = subprocess.run(["gh", "api", path, "--jq", jq] + (["--paginate"] if paginate else []),
+                         check=True, capture_output=True, text=True).stdout
+    return [line for line in out.splitlines() if line]
+
+
+def approval_is_fresh(repo, pr, head_sha):
+    """True if risk-approved was added after the newest commit reached GitHub.
+
+    A commit's own date is whatever its author typed, so the push time comes
+    from GitHub's record instead: when the first checks run for it started.
+    """
+    pushed = gh(f"repos/{repo}/actions/runs?head_sha={head_sha}&event=pull_request&per_page=100",
+                ".workflow_runs[].created_at")
+    labeled = gh(f"repos/{repo}/issues/{pr}/events?per_page=100",
+                 '.[] | select(.event=="labeled" and .label.name=="risk-approved") | .created_at',
+                 paginate=True)
+    return bool(pushed and labeled) and max(labeled) > min(pushed)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", required=True, help="the live branch, e.g. origin/main")
+    parser.add_argument("--head", default="HEAD", help="the change to judge (a commit)")
+    parser.add_argument("--repo", default=str(ROOT), help="the repo the change is in")
     parser.add_argument("--labels", default="[]", help="the pull request's labels, as JSON")
-    parser.add_argument("--action", default="", help="the GitHub event action, e.g. synchronize")
+    parser.add_argument("--held-to", help="ship check only: run the tests, write {part: reason} here")
+    parser.add_argument("--held-from", help="use the ship check's report instead of running tests")
+    parser.add_argument("--pr", help="pull request number, to check the approval on GitHub")
+    parser.add_argument("--status-sha", help="post the verdict as a commit status on this commit")
     parser.add_argument("--event-out", help="append this run's events.csv row here")
     args = parser.parse_args()
+    REPO["dir"] = Path(args.repo).resolve()
     labels = set(json.loads(args.labels or "[]"))
 
-    release = release_from_git(args.base)
-    verdicts = live_check(release)
-    held = [name for name in release if verdicts[name] != "ships"]
-    supply = supply_chain_problems()
+    if args.held_to:
+        held = ship_check(args.base)
+        Path(args.held_to).write_text(json.dumps(held))
+        print("\nShip check: " + ("; ".join(f"{n} {r}" for n, r in held.items()) or "every changed part can ship"))
+        return 1 if held else 0
 
-    changes = changed_lines(args.base)
+    held = held_from(args.held_from) if args.held_from else ship_check(args.base)
+    paths, read = files_at(args.head)
+    supply = supply_chain_problems(paths, read, APPROVED_PACKAGES)
+    changes = changed_lines(args.base, args.head)
     total, why = score(changes, labels)
     person = needs_a_person(changes)
     cutoff = POLICY["cutoff"]["waits_for_person"]
-    # New commits remove the approval (the workflow drops the label), and this
-    # run must not count a label it saw before that happened.
-    approved = "risk-approved" in labels and args.action != "synchronize"
+    approved, stale = "risk-approved" in labels, False
+    if approved and args.pr:
+        repo = os.environ["GITHUB_REPOSITORY"]
+        if not approval_is_fresh(repo, args.pr, args.status_sha or git("rev-parse", args.head).strip()):
+            approved, stale = False, True
+            subprocess.run(["gh", "api", "-X", "DELETE",
+                            f"repos/{repo}/issues/{args.pr}/labels/risk-approved"], capture_output=True)
 
     if held or supply:
         verdict, decision = "blocked", ""
@@ -125,18 +199,26 @@ def main():
              "", "| Points | For | Because |", "|---|---|---|"]
     lines += [f"| {p} | {name} | {because} |" for name, p, because in why]
     if held:
-        lines += ["", "Blocked: " + "; ".join(f"{n} {verdicts[n]}" for n in held)]
+        lines += ["", "Blocked: " + "; ".join(f"{n} {r}" for n, r in held.items())]
     if supply:
         lines += ["", "Blocked by the supply-chain check:"] + [f"- {p}" for p in supply]
     if person:
         lines += ["", "Always a person:"] + [f"- `{path}`: {reason}" for path, reason in person]
+    if stale:
+        lines += ["", "The approval came before the newest commit, so it was removed."]
     if verdict == "waits_for_person" and not decision:
-        lines += ["", "To approve: a person adds the `risk-approved` label. New commits remove it."]
+        lines += ["", "To approve: a person adds the `risk-approved` label after the last commit."]
     report = "\n".join(lines)
     print("\n" + report)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
             summary.write(report + "\n")
+
+    if args.status_sha:
+        subprocess.run(["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/statuses/{args.status_sha}",
+                        "-f", f"state={'success' if passes else 'failure'}", "-f", "context=risk gate",
+                        "-f", "description=" + lines[0].removeprefix("## Risk gate: ")[:140],
+                        "-f", f"target_url={os.environ.get('RUN_URL', '')}"], check=True, capture_output=True)
 
     if args.event_out:
         parts = sorted({part_of(p) for p in changes} - {None})

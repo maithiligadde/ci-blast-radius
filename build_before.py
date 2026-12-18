@@ -22,7 +22,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent  # this code, and the rules it trusts (components.json)
+REPO = {"dir": ROOT}  # the repo whose change is tested; risk_gate.py --repo points it elsewhere
 NEEDS = {name: part["needs"]
          for name, part in json.loads((ROOT / "components.json").read_text()).items()}
 NAMES = list(NEEDS)
@@ -85,14 +86,14 @@ def which_release():
 
 
 def git(*args):
-    return subprocess.run(["git", *args], cwd=ROOT, check=True,
+    return subprocess.run(["git", *args], cwd=REPO["dir"], check=True,
                           capture_output=True, text=True).stdout
 
 
 def release_from_git(ref):
     """Live = components/ at ref. Release = the parts whose files changed since ref."""
     live = Path(tempfile.mkdtemp(prefix="live-"))
-    archive = subprocess.run(["git", "archive", ref, "components"], cwd=ROOT,
+    archive = subprocess.run(["git", "archive", ref, "components"], cwd=REPO["dir"],
                              check=True, capture_output=True).stdout
     subprocess.run(["tar", "-x", "-C", str(live)], input=archive, check=True)
     LIVE["components"] = live / "components"
@@ -101,7 +102,7 @@ def release_from_git(ref):
                if path.count("/") >= 2}
     parts = sorted(changed & set(NAMES))
     print(f"Live: {ref}. Changed since then: {', '.join(parts) or 'no parts'}")
-    return {name: ROOT / "components" / name for name in parts}
+    return {name: REPO["dir"] / "components" / name for name in parts}
 
 
 def main():
