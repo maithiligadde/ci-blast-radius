@@ -1,4 +1,4 @@
-"""A bad change to email: it gets the greeting wrong."""
+"""Writes the email that carries an invoice. Needs invoices."""
 
 from components.invoices.invoices import invoice_line
 

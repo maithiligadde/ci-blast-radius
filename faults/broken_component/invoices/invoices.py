@@ -1,4 +1,4 @@
-"""A bad change to invoices: it drops the colon before the total."""
+"""Writes one invoice line. Needs textclean and pricing."""
 
 from components.pricing.pricing import total
 from components.textclean.textclean import clean

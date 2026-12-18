@@ -24,3 +24,14 @@ Added with the trusted gate and the vulnerability check:
 `live_edit` in a drill.toml changes the live copy (main, before the change):
 the vulnerable_version drill uses it to put requests 2.19.0 on main's
 approved list, as if a person approved it years ago.
+
+Added with the diagnoser (step 6), so the evals can catch an AI that cries wolf:
+
+| Drill | What it is | The gate must |
+|---|---|---|
+| clean_test | A correct new search test | let it ship |
+| clean_docstring | A clearer description in search, no behaviour change | let it ship |
+
+Every drill's change is also an eval case for the diagnoser:
+`python3 drills.py --save-cases evals/cases`. Its right answer is in
+`evals/answer_keys.toml`.

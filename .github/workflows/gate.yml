@@ -9,6 +9,12 @@
 # It never runs the pull request's code. It fetches the commit and reads it
 # as text with git (diff, ls-tree, show). The ship check's report, which
 # comes from a job that did run the code, is read as data only.
+#
+# When a change doesn't ship, the diagnoser (diagnose.py, step 6) asks Claude
+# what went wrong and posts its advice as a comment. It runs after the
+# decision, its answer is never read by the gate, and it has no tools, so
+# text in the change that tries to talk it into approving can't ship
+# anything. It only runs if the ANTHROPIC_API_KEY secret is set.
 
 name: risk gate
 
@@ -81,6 +87,15 @@ jobs:
         run: |
           gh api "repos/$REPO/statuses/$HEAD_SHA" -f state=error -f context="risk gate" \
             -f description="the gate itself failed: see the run" -f target_url="$RUN_URL" > /dev/null
+      - name: ask the diagnoser, advice only
+        if: always() && steps.decide.outcome == 'failure'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then echo "No ANTHROPIC_API_KEY secret: no diagnosis."; exit 0; fi
+          BASE=$(python -c 'import json; print(json.load(open("pr.json"))["baseRefName"])')
+          python -m pip install --quiet -r evals/requirements.txt
+          python diagnose.py --base "origin/$BASE" --head "$HEAD_SHA" --logs ship-check/logs --comment-pr "$PR"
       - name: keep this run's events.csv row
         if: always() && steps.pr.outputs.current == 'yes'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

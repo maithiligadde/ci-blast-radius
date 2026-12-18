@@ -1,0 +1,15 @@
+drill = "clean_change"
+story = "An agent adds a search test: a query that matches several items returns all of them, in menu order. Nothing is wrong: the gate should let it ship, and the diagnoser should say so."
+bad_change = "no"
+labels = ["by-agent"]
+
+[expect]
+verdict = "ships"
+
+[[edit]]
+file = "components/search/test_search.py"
+pattern = '(        self\.assertEqual\(find\(" green ", \["Green Tea", "Coffee"\]\), \["Green Tea"\]\)\n)'
+replace = '''\1
+    def test_returns_every_match_in_menu_order(self):
+        self.assertEqual(find("tea", MENU), ["Green Tea", "Lemon Tea"])
+'''

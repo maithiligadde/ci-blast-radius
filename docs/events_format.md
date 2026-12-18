@@ -28,7 +28,7 @@ Status: draft, Thu 17 Dec. Aneesh may ask for columns to be added or renamed.
 | 14 | person_decision | What the reviewer did, if it waited | `approved`, `rejected`, or empty | yes: merged or closed |
 | 15 | canary | What happened on 10% of traffic | `healthy`, `rolled_back`, `not_run` | no |
 | 16 | shipped_at | When it reached all customers | UTC time, empty if it never did | yes: merged time (closest match) |
-| 17 | drill | The fault we planted on purpose, if any | `none`, `broken_part`, `version_skew`, `made_up_package`, `vulnerable_version`, `unpinned_action`, `flaky_test`, `hostile_log`, `gate_edit` | no |
+| 17 | drill | The fault we planted on purpose, if any | `none`, `broken_part`, `version_skew`, `made_up_package`, `vulnerable_version`, `unpinned_action`, `flaky_test`, `hostile_log`, `gate_edit`, `clean_change` | no |
 | 18 | bad_change | The truth: was this change actually bad? | `yes`, `no`, `unknown` | no |
 | 19 | minutes_to_restore | If a bad change reached customers, how long until it was undone | whole number, or empty | no |
 

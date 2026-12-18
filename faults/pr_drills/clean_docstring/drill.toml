@@ -1,0 +1,12 @@
+drill = "clean_change"
+story = "An agent makes search's description clearer. No behaviour changes: the gate should let it ship, and the diagnoser should say so."
+bad_change = "no"
+labels = ["by-agent"]
+
+[expect]
+verdict = "ships"
+
+[[edit]]
+file = "components/search/search.py"
+pattern = '"""Finds items by name\. Needs textclean\."""'
+replace = '"""Finds items whose name contains the query, ignoring spaces and capitals. Needs textclean."""'

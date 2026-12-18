@@ -1,4 +1,4 @@
-"""A bad change to search: it stops cleaning the text it compares."""
+"""Finds items by name. Needs textclean."""
 
 from components.textclean.textclean import clean
 

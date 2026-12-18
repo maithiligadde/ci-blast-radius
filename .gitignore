@@ -5,3 +5,4 @@ __pycache__/
 logs/
 data/
 analysis/raw/
+evals/results/
