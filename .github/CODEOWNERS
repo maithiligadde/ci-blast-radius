@@ -1,0 +1,9 @@
+# Who owns what. GitHub asks these owners to review any pull request that
+# touches their files. Once the repo is public and merge blocking is on,
+# their approval is required.
+#
+# Aneesh's lines take effect once he accepts an invite to the repo.
+
+*                   @maithiligadde
+risk_policy.toml    @aneeshk-ds
+analysis/           @aneeshk-ds
