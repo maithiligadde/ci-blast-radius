@@ -1,0 +1,155 @@
+"""Step 4, fault drills: plant known faults and check the gate catches each one.
+
+    python3 drills.py                    run every drill
+    python3 drills.py made_up_package    run some, by name
+    python3 drills.py --list             list them
+
+Each drill is a real change through the real gate. The repo as it is now
+(uncommitted edits included) is copied into a throwaway git repo and committed
+as live. The drill's change goes on top as a second commit, and risk_gate.py
+decides on it exactly as it does for a pull request.
+
+A drill passes when the gate decides what the drill expects. Every run's
+events.csv row, with the drill's name and the truth (bad_change), is appended
+to data/drill_events.csv. These are the only rows where the right answer is
+known, so they are how the dashboard counts the gate's mistakes.
+"""
+
+import argparse
+import csv
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+FAULTS = ROOT / "faults"
+OUT = ROOT / "data" / "drill_events.csv"
+
+
+def all_drills():
+    """Every drill: {name: settings}. Broken parts and version skew from step 1, then faults/pr_drills/."""
+    drills = {}
+    for folder in sorted((FAULTS / "broken_component").iterdir()):
+        drills[f"broken_{folder.name}"] = {
+            "drill": "broken_part", "bad_change": "yes", "labels": ["by-agent"],
+            "story": f"A bad change to {folder.name} that its own tests catch.",
+            "parts": {folder.name: folder},
+            "expect": {"verdict": "blocked", "says": f"{folder.name} its own tests failed"}}
+    skew = FAULTS / "version_skew"
+    drills["version_skew"] = {
+        "drill": "version_skew", "bad_change": "yes", "labels": ["by-agent"],
+        "story": "textclean keeps capitals; its own tests pass, but the live invoices would break.",
+        "parts": {p.name: p for p in sorted(skew.iterdir()) if p.is_dir()},
+        "expect": {"verdict": "blocked", "says": "would break live invoices"}}
+    for settings in sorted((FAULTS / "pr_drills").glob("*/drill.toml")):
+        drill = tomllib.loads(settings.read_text())
+        drill["files"] = settings.parent / "files"
+        drills[settings.parent.name] = drill
+    return drills
+
+
+def git(*args, cwd):
+    subprocess.run(["git", "-c", "user.name=drill", "-c", "user.email=drill@example.invalid",
+                    "-c", "commit.gpgsign=false", *args], cwd=cwd, check=True, capture_output=True)
+
+
+def plant(drill, repo):
+    """Apply the drill's change to the copy."""
+    for part, folder in drill.get("parts", {}).items():
+        shutil.copytree(folder, repo / "components" / part, dirs_exist_ok=True)
+    if drill.get("files") and drill["files"].is_dir():
+        shutil.copytree(drill["files"], repo, dirs_exist_ok=True)
+    for edit in drill.get("edit", []):
+        target = repo / edit["file"]
+        text, count = re.subn(edit["pattern"], edit["replace"], target.read_text())
+        if not count:
+            raise ValueError(f"{edit['file']}: pattern not found, update the drill")
+        target.write_text(text)
+
+
+def run(name, drill):
+    """Run one drill in its own throwaway repo. Returns (passed, what happened, events row)."""
+    with tempfile.TemporaryDirectory(prefix=f"drill-{name}-") as folder:
+        repo = Path(folder)
+        files = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=ROOT,
+                               check=True, capture_output=True, text=True).stdout.split("\0")
+        for path in filter(None, files):
+            if (ROOT / path).is_file():
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / path, repo / path)
+        git("init", "-q", "-b", "main", cwd=repo)
+        git("add", "-A", cwd=repo)
+        git("commit", "-q", "-m", "live", cwd=repo)
+        plant(drill, repo)
+        git("add", "-A", cwd=repo)
+        git("commit", "-q", "-m", f"drill: {name}", cwd=repo)
+
+        env = {k: v for k, v in os.environ.items() if k != "GITHUB_STEP_SUMMARY"}
+        env["PR_NUMBER"] = f"drill-{name}"
+        gate = subprocess.run([sys.executable, "risk_gate.py", "--base", "HEAD~1",
+                               "--labels", json.dumps(drill["labels"]), "--event-out", "event.csv"],
+                              cwd=repo, env=env, capture_output=True, text=True)
+        said = gate.stdout + gate.stderr
+        with (repo / "event.csv").open() as f:
+            row = next(csv.DictReader(f))
+        row["drill"], row["bad_change"] = drill["drill"], drill["bad_change"]
+
+        expect, misses = drill["expect"], []
+        if row["verdict"] != expect["verdict"]:
+            misses.append(f"verdict {row['verdict']}, expected {expect['verdict']}")
+        if "person_decision" in expect and row["person_decision"] != expect["person_decision"]:
+            misses.append(f"person decision {row['person_decision']!r}")
+        if expect.get("says") and expect["says"] not in said:
+            misses.append(f"gate never said {expect['says']!r}")
+        if expect.get("log_part"):
+            log = subprocess.run([sys.executable, "test_part.py", expect["log_part"]],
+                                 cwd=repo, env=env, capture_output=True, text=True).stdout
+            if expect["log_says"] not in log:
+                misses.append("the planted text never reached the log")
+        return not misses, "; ".join(misses) or said.split("\n## Risk gate: ")[-1].split("\n")[0], row
+
+
+def main():
+    drills = all_drills()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("names", nargs="*", metavar="drill", help=", ".join(drills))
+    parser.add_argument("--list", action="store_true")
+    args = parser.parse_args()
+    if args.list:
+        for name, drill in drills.items():
+            print(f"{name:<20} {drill['story']}")
+        return 0
+    unknown = set(args.names) - set(drills)
+    if unknown:
+        parser.error("no such drill: " + ", ".join(sorted(unknown)))
+    chosen = {name: drills[name] for name in (args.names or drills)}
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = dict(zip(chosen, pool.map(lambda item: run(*item), chosen.items())))
+
+    print(f"{'drill':<20} {'expected':<18} result")
+    for name, (passed, what, _) in results.items():
+        print(f"{name:<20} {chosen[name]['expect']['verdict']:<18} {'ok  ' if passed else 'FAIL'} {what}")
+
+    OUT.parent.mkdir(exist_ok=True)
+    new = not OUT.exists()
+    with OUT.open("a", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(next(iter(results.values()))[2]))
+        if new:
+            writer.writeheader()
+        writer.writerows(row for _, _, row in results.values())
+
+    caught = sum(passed for passed, _, _ in results.values())
+    print(f"\n{caught} of {len(results)} drills went as expected. Rows added to {OUT.relative_to(ROOT)}")
+    return 0 if caught == len(results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

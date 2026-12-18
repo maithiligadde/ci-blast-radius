@@ -11,7 +11,9 @@ own, waits for a person, or is blocked. Writes one events.csv row per run.
    risk_policy.toml.
 3. Some files always wait for a person, whatever the score. The score can
    add a reviewer, never remove one.
-4. A person approves by adding the risk-approved label. New commits after
+4. The supply-chain check (supply_chain.py) blocks a package nobody approved
+   and a workflow action that isn't pinned to a commit.
+5. A person approves by adding the risk-approved label. New commits after
    that remove the label, so an approval never covers code it didn't see.
 """
 
@@ -26,6 +28,7 @@ from pathlib import Path
 
 from build_after import live_check, relies_on
 from build_before import NAMES, ROOT, git, release_from_git
+from supply_chain import problems as supply_chain_problems
 
 POLICY = tomllib.loads((ROOT / "risk_policy.toml").read_text())
 COLUMNS = ["change_id", "opened_at", "author", "agent_name", "parts_touched", "files_changed",
@@ -97,6 +100,7 @@ def main():
     release = release_from_git(args.base)
     verdicts = live_check(release)
     held = [name for name in release if verdicts[name] != "ships"]
+    supply = supply_chain_problems()
 
     changes = changed_lines(args.base)
     total, why = score(changes, labels)
@@ -106,7 +110,7 @@ def main():
     # run must not count a label it saw before that happened.
     approved = "risk-approved" in labels and args.action != "synchronize"
 
-    if held:
+    if held or supply:
         verdict, decision = "blocked", ""
     elif total >= cutoff or person:
         verdict, decision = "waits_for_person", "approved" if approved else ""
@@ -122,6 +126,8 @@ def main():
     lines += [f"| {p} | {name} | {because} |" for name, p, because in why]
     if held:
         lines += ["", "Blocked: " + "; ".join(f"{n} {verdicts[n]}" for n in held)]
+    if supply:
+        lines += ["", "Blocked by the supply-chain check:"] + [f"- {p}" for p in supply]
     if person:
         lines += ["", "Always a person:"] + [f"- `{path}`: {reason}" for path, reason in person]
     if verdict == "waits_for_person" and not decision:
@@ -145,13 +151,13 @@ def main():
             "lines_deleted": sum(d for _, d in changes.values()),
             "touches_sensitive": "yes" if person else "no",
             "blast_radius": len(reached_by(parts)),
-            "tests_passed": "no" if held else "yes",
+            "tests_passed": "no" if held or supply else "yes",
             "risk_score": total,
             "verdict": verdict,
             "person_decision": decision,
             "canary": "not_run",
             "drill": "none",
-            "bad_change": "yes" if held else "unknown",
+            "bad_change": "yes" if held or supply else "unknown",
         }
         out = Path(args.event_out)
         new = not out.exists()

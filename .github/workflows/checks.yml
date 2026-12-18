@@ -1,9 +1,14 @@
 # Checks that run on every change, without anyone remembering to run them.
 #
 # - parts:       reads components.json, so the list of parts lives in one place.
-# - test:        one job per part. fail-fast is off, so one broken part never
-#                cancels the others' checks.
+# - test:        one job per part, run 3 times (test_part.py): runs that
+#                disagree are flaky and fail the check. fail-fast is off, so
+#                one broken part never cancels the others' checks.
 # - test-gate:   the gate's own tests.
+# - drills:      step 4. Plants every known fault (broken parts, version skew,
+#                a made-up package, an unpinned action, a flaky test, a log
+#                that gives orders) and checks the gate catches each one.
+#                Uploads the rows, with the truth, for the analysis.
 # - risk-gate:   on pull requests (step 3). Ship what's safe runs first, with
 #                main as live; then the change is scored and either ships on
 #                its own, waits for a person, or is blocked. Uploads its
@@ -59,10 +64,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - name: run this part's tests
+      - name: run this part's tests, 3 times
         env:
           PART: ${{ matrix.part }}
-        run: python -m unittest discover -s "components/$PART" -t . -v
+        run: python test_part.py "$PART"
 
   test-gate:
     name: test the gate
@@ -76,6 +81,26 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m unittest discover -s tests -t . -v
+
+  drills:
+    name: fault drills
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python drills.py
+      - name: keep the drill rows
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: event-drills-run${{ github.run_id }}-${{ github.run_attempt }}
+          path: data/drill_events.csv
+          if-no-files-found: ignore
 
   risk-gate:
     if: github.event_name == 'pull_request'

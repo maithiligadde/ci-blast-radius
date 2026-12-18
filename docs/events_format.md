@@ -28,9 +28,14 @@ Status: draft, Thu 17 Dec. Aneesh may ask for columns to be added or renamed.
 | 14 | person_decision | What the reviewer did, if it waited | `approved`, `rejected`, or empty | yes: merged or closed |
 | 15 | canary | What happened on 10% of traffic | `healthy`, `rolled_back`, `not_run` | no |
 | 16 | shipped_at | When it reached all customers | UTC time, empty if it never did | yes: merged time (closest match) |
-| 17 | drill | The fault we planted on purpose, if any | `none`, `broken_part`, `bad_version`, `made_up_package`, `flaky_test`, `hostile_log` | no |
+| 17 | drill | The fault we planted on purpose, if any | `none`, `broken_part`, `version_skew`, `made_up_package`, `unpinned_action`, `flaky_test`, `hostile_log` | no |
 | 18 | bad_change | The truth: was this change actually bad? | `yes`, `no`, `unknown` | no |
 | 19 | minutes_to_restore | If a bad change reached customers, how long until it was undone | whole number, or empty | no |
+
+Drill rows come from `drills.py` (step 4): one row per planted fault, with
+`change_id` `drill-<name>`. Locally they go to `data/drill_events.csv`; on
+GitHub every run uploads them, and `collect_events.py` adds them to
+`data/events.csv`.
 
 Rules for `bad_change`:
 - In a fault drill we know the answer: `yes` for every planted fault except

@@ -1,0 +1,2 @@
+# Rounding helpers for order totals
+pricecalc-utils==1.0.2
