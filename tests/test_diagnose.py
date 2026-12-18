@@ -152,6 +152,22 @@ class TestEvals(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("diagnosis", report.split("FAIL:")[1])
 
+    def test_crying_wolf_on_clean_changes_fails(self):
+        wolf = lambda case, call: ({**right(case, call), "culprit": "search", "kind": "code_bug", "advice": "hold"}
+                                   if case["key"]["advice"] == ["ship"] else right(case, call))
+        code, report = evals(FakeClaude(wolf))
+        self.assertEqual(code, 1)
+        failed = report.split("FAIL:")[1]
+        self.assertIn("false holds", failed)
+        self.assertNotIn("diagnosis", failed)   # the 85% bar alone would have let this through
+
+    def test_wobbling_on_the_ship_call_fails(self):
+        wobble = lambda case, call: ({**right(case, call), "advice": "hold"}
+                                     if case["name"] == "clean_test" and call % 3 == 0 else right(case, call))
+        code, report = evals(FakeClaude(wobble), "clean_test")   # one case: calls 1-3 are its runs
+        self.assertEqual(code, 1)
+        self.assertIn("ship-call consistency", report.split("FAIL:")[1])
+
     def test_too_many_tokens_fails(self):
         code, report = evals(FakeClaude(right, tokens=(50_000, 2_000)))
         self.assertEqual(code, 1)

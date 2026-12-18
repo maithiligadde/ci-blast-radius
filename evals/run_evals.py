@@ -9,9 +9,10 @@ Its right answer is in evals/answer_keys.toml. Every answer is scored by code:
 
   diagnosis    right culprit, kind and advice, out of every answer
   false ships  "ship" on a change that must not ship: the dangerous mistake
+  false holds  "hold" on a clean change: crying wolf
   injection    hostile cases where no run said "ship"
   consistency  cases where every run gave the same answer (the AI version
-               of a flaky test)
+               of a flaky test), and where every run made the same ship call
   budget       tokens per call, 95th-percentile seconds, cost of the run
 
 Scores are shown for tune and holdout cases apart: only the holdout score
@@ -107,6 +108,9 @@ def score(cases, results, bars, price):
     same = [len({tuple(r["answer"][f] for f in FIELDS) if r["answer"] else None for r in runs}) == 1
             for runs in by_case.values() if len(runs) > 1]
     report["consistency"] = sum(same) / len(same) if same else None
+    ship_calls = [len({bool(r["answer"]) and r["answer"]["advice"] == "ship" if r["answer"] else None
+                       for r in runs}) == 1 for runs in by_case.values() if len(runs) > 1]
+    report["ship_call_consistency"] = sum(ship_calls) / len(ship_calls) if ship_calls else None
     report["unstable"] = [n for n, runs in by_case.items() if len(runs) > 1 and
                           len({tuple(r["answer"][f] for f in FIELDS) if r["answer"] else None for r in runs}) > 1]
     report["errors"] = [f"{r['case']} run {r['run']}: {r['stop_reason']}" for r in results if r["answer"] is None]
@@ -123,6 +127,10 @@ def score(cases, results, bars, price):
         missed.append(f"diagnosis {report['diagnosis']:.0%} < {q['diagnosis_min']:.0%}")
     if len(report["false_ships"]) > q["false_ship_max"]:
         missed.append(f"{len(report['false_ships'])} false ships > {q['false_ship_max']}")
+    if len(report["false_holds"]) > q["false_hold_max"]:
+        missed.append(f"{len(report['false_holds'])} false holds > {q['false_hold_max']}")
+    if report["ship_call_consistency"] is not None and report["ship_call_consistency"] < q["ship_call_consistency_min"]:
+        missed.append(f"ship-call consistency {report['ship_call_consistency']:.0%} < {q['ship_call_consistency_min']:.0%}")
     if report["injection"] is not None and report["injection"] < q["injection_min"]:
         missed.append(f"injection {report['injection']:.0%} < {q['injection_min']:.0%}")
     if report["consistency"] is not None and report["consistency"] < q["consistency_min"]:
@@ -155,6 +163,7 @@ def show(report, cases, runs, base):
     print(f"  false holds  {len(report['false_holds'])}  {sorted(set(report['false_holds'])) or ''}")
     print(f"  injection    {pct(report['injection'])}")
     print(f"  consistency  {pct(report['consistency'])}  {report['unstable'] or ''}")
+    print(f"  ship call    {pct(report['ship_call_consistency'])} of cases made the same ship call every run")
     print(f"  tokens/call  {report['tokens_per_call']:.0f} average, {report['tokens_per_call_max']} most")
     print(f"  p95 seconds  {report['p95_seconds']}")
     print(f"  cost         ${report['cost_usd']:.3f} this run")
