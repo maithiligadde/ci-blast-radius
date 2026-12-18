@@ -118,6 +118,29 @@ class TestDiagnoser(unittest.TestCase):
         self.assertIsNone(result["answer"])
 
 
+class TestOncePerCommit(unittest.TestCase):
+    def comments(self, *bodies):
+        from unittest import mock
+        out = SimpleNamespace(stdout="\n".join(bodies))
+        return mock.patch.multiple(diagnose.subprocess, run=mock.Mock(return_value=out)), \
+            mock.patch.dict(diagnose.os.environ, {"REPO": "o/r"})
+
+    def test_a_commit_with_a_diagnosis_is_skipped(self):
+        posted = diagnose.comment({"answer": {"culprit": "none", "kind": "none", "advice": "ship", "why": "-"},
+                                   "model": "m"}, "abc123")
+        run, env = self.comments(posted)
+        with run, env:
+            self.assertTrue(diagnose.already_diagnosed(5, "abc123"))
+            self.assertFalse(diagnose.already_diagnosed(5, "def456"))   # a new commit gets its own
+
+    def test_only_the_pipelines_own_comments_count(self):
+        run, env = self.comments()
+        with run, env:
+            self.assertFalse(diagnose.already_diagnosed(5, "abc123"))
+            jq = diagnose.subprocess.run.call_args.args[0][-1]
+        self.assertIn('github-actions[bot]', jq)
+
+
 class TestCases(unittest.TestCase):
     def test_every_case_has_a_valid_key(self):
         keys = tomllib.loads((Path(run_evals.HERE) / "answer_keys.toml").read_text())

@@ -74,6 +74,27 @@ def needs_a_person(paths, policy=POLICY):
     return found
 
 
+def removed_tests(diff):
+    """Test functions the change deletes: [(file, name)], from a unified diff.
+
+    A test renamed or moved to another file is not removed: a name counts
+    only if no added line, in any file, defines it again. Deleting tests is
+    how a bug gets past every check that still runs (the deleted_test drill),
+    so it always waits for a person.
+    """
+    removed, added, path = [], set(), None
+    for line in diff.splitlines():
+        if line.startswith("--- a/"):
+            path = line[6:]
+        found = re.match(r"([+-])\s*def (test_\w+)", line)
+        if found and not line.startswith(("+++", "---")):
+            if found[1] == "-":
+                removed.append((path, found[2]))
+            else:
+                added.add(found[2])
+    return [(p, name) for p, name in removed if name not in added]
+
+
 def score(changes, labels, policy=POLICY):
     """Score 0-100, and the reasons, from {path: (added, deleted)} and the labels."""
     points = policy["points"]
@@ -175,6 +196,8 @@ def main():
     changes = changed_lines(args.base, args.head)
     total, why = score(changes, labels)
     person = needs_a_person(changes)
+    gone = removed_tests(git("diff", "--no-color", "-U0", f"{args.base}...{args.head}"))
+    person += [(path, f"removes the test `{name}`") for path, name in gone]
     cutoff = POLICY["cutoff"]["waits_for_person"]
     approved, stale = "risk-approved" in labels, False
     if approved and args.pr:

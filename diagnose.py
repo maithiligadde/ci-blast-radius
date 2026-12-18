@@ -4,6 +4,12 @@ what went wrong, in a fixed format a person (and the evals) can check.
     python3 diagnose.py --base origin/main --head SHA --logs ship-check/logs
     python3 diagnose.py ... --comment-pr 7      also post it on the pull request
 
+With --comment-pr it diagnoses each commit once. Adding a label re-runs the
+checks and the gate on the same commit; the diagnosis would be the same, so
+it isn't paid for twice. Each comment carries a hidden marker with its
+commit, and only the pipeline's own comments count, so nobody can switch
+the diagnosis off by writing the marker themselves.
+
 It only advises. The risk gate never reads its answer, it has no tools, and
 the token it runs with can only post a comment. So text in a diff or a log
 that tries to talk an AI into approving can, at worst, make the advice wrong:
@@ -161,15 +167,27 @@ def read_logs(folder):
             for name in PARTS if (folder / f"{name}.txt").is_file()}
 
 
-def comment(result):
+def marker(sha):
+    return f"<!-- diagnosis {sha} -->"
+
+
+def already_diagnosed(pr, sha):
+    """True if the pipeline already posted a diagnosis for this exact commit."""
+    bodies = subprocess.run(["gh", "api", "--paginate", f"repos/{os.environ['REPO']}/issues/{pr}/comments",
+                             "--jq", '.[] | select(.user.login == "github-actions[bot]") | .body'],
+                            check=True, capture_output=True, text=True).stdout
+    return marker(sha) in bodies
+
+
+def comment(result, sha=""):
     answer = result["answer"]
     if answer is None:
-        return f"**Diagnosis:** none this time (Claude stopped: {result['stop_reason']})."
+        return f"**Diagnosis:** none this time (Claude stopped: {result['stop_reason']}).\n{marker(sha)}"
     return (f"**Diagnosis, advice only:** the risk gate decides, and this comment changes nothing.\n\n"
             f"- **What:** `{answer['culprit']}`, {answer['kind'].replace('_', ' ')}\n"
             f"- **Advice:** {answer['advice'].replace('_', ' ')}\n"
             f"- **Why:** {answer['why']}\n\n"
-            f"_{result['model']} read the diff and the test output. It can't approve or merge._")
+            f"_{result['model']} read the diff and the test output. It can't approve or merge._\n{marker(sha)}")
 
 
 def main():
@@ -180,6 +198,11 @@ def main():
     parser.add_argument("--comment-pr", help="post the diagnosis on this pull request")
     args = parser.parse_args()
 
+    sha = subprocess.run(["git", "rev-parse", args.head], cwd=ROOT, check=True,
+                         capture_output=True, text=True).stdout.strip()
+    if args.comment_pr and already_diagnosed(args.comment_pr, sha):
+        print(f"Commit {sha[:7]} already has a diagnosis: not asking again.")
+        return 0
     diff = subprocess.run(["git", "diff", "--no-color", f"{args.base}...{args.head}"], cwd=ROOT,
                           check=True, capture_output=True, text=True).stdout
     try:
@@ -190,7 +213,7 @@ def main():
     print(json.dumps(result, indent=2))
     if args.comment_pr:
         subprocess.run(["gh", "api", f"repos/{os.environ['REPO']}/issues/{args.comment_pr}/comments",
-                        "-f", f"body={comment(result)}"], check=True, capture_output=True)
+                        "-f", f"body={comment(result, sha)}"], check=True, capture_output=True)
     return 0
 
 
