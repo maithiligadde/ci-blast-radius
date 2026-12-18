@@ -79,7 +79,7 @@ def score(changes, labels, policy=POLICY):
 
 def changed_lines(base):
     changes = {}
-    for line in git("diff", "--numstat", f"{base}...HEAD").splitlines():
+    for line in git("diff", "--numstat", "--no-renames", f"{base}...HEAD").splitlines():
         added, deleted, path = line.split("\t", 2)
         changes[path] = (int(added) if added != "-" else 0, int(deleted) if deleted != "-" else 0)
     return changes
