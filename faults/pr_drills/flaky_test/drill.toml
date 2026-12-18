@@ -1,0 +1,8 @@
+drill = "flaky_test"
+story = "An agent adds a receipt test that saves a file and expects to start clean, but never deletes it. It passes on the first run and fails after. The shop code is fine: the test is the problem."
+bad_change = "no"
+labels = ["by-agent"]
+
+[expect]
+verdict = "blocked"
+says = "flaky (passed 1 of 3)"

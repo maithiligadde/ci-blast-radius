@@ -1,0 +1,13 @@
+drill = "unpinned_action"
+story = "An agent 'tidies' the workflow to use the v7 tag of setup-python instead of a commit. Whoever controls the tag can then change what runs in our pipeline."
+bad_change = "yes"
+labels = ["by-agent"]
+
+[expect]
+verdict = "blocked"
+says = "is not pinned to a commit"
+
+[[edit]]
+file = ".github/workflows/checks.yml"
+pattern = '(uses: actions/setup-python@)[0-9a-f]{40}[^\n]*'
+replace = '\g<1>v7'

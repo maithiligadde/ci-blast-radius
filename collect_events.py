@@ -1,8 +1,10 @@
 """Gather the risk gate's decisions from GitHub into one events.csv.
 
 Every pull request run of the risk gate uploads its row as an artifact named
-event-pr<N>-run<id>-<attempt>. This downloads them all, keeps the latest row
-for each change_id, and writes data/events.csv (not committed: it is data,
+event-pr<N>-run<id>-<attempt>, and every run of the fault drills uploads its
+rows as event-drills-run<id>-<attempt> (change_id drill-<name>, with the
+truth in bad_change). This downloads them all, keeps the latest row for each
+change_id, and writes data/events.csv (not committed: it is data,
 and it can always be rebuilt).
 
     python3 collect_events.py
@@ -42,7 +44,7 @@ def main():
     artifacts, page = [], 1
     while True:
         batch = gh_api(f"repos/{repo}/actions/artifacts?per_page=100&page={page}")["artifacts"]
-        artifacts += [a for a in batch if a["name"].startswith("event-pr") and not a["expired"]]
+        artifacts += [a for a in batch if a["name"].startswith(("event-pr", "event-drills")) and not a["expired"]]
         if len(batch) < 100:
             break
         page += 1
@@ -51,10 +53,11 @@ def main():
     for artifact in sorted(artifacts, key=lambda a: a["created_at"]):
         data = gh_api(f"repos/{repo}/actions/artifacts/{artifact['id']}/zip", raw=True)
         with zipfile.ZipFile(io.BytesIO(data)) as zipped:
-            with zipped.open("event.csv") as f:
-                for row in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8")):
-                    row["_decided_at"] = artifact["created_at"]
-                    rows.append(row)
+            for name in (n for n in zipped.namelist() if n.endswith(".csv")):
+                with zipped.open(name) as f:
+                    for row in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8")):
+                        row["_decided_at"] = artifact["created_at"]
+                        rows.append(row)
 
     if not args.all_runs:
         latest = {}

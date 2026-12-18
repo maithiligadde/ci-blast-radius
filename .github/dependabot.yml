@@ -1,0 +1,17 @@
+# Dependabot proposes updates as pull requests; the risk gate judges them like
+# any other change (they touch .github/, so a person always reviews them).
+#
+# cooldown: don't propose a release until it is 7 days old. A hijacked
+# release is usually found and pulled within days, before we'd take it.
+#
+# Python packages: none yet (the shop uses only the standard library). Add a
+# "pip" entry for each folder with a requirements.txt when one appears.
+
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

@@ -29,6 +29,11 @@ paths = [
   "risk_gate.py",           # the gate itself
   "build_before.py",
   "build_after.py",
+  "supply_chain.py",        # the package and action checks
+  "approved_packages.toml", # the packages anyone may install
+  "test_part.py",           # how each part's tests are run
+  "drills.py",              # the drills that prove the gate works
+  "faults/",
   "requirements",           # package versions, if we ever add any
 ]
 # Anything else outside components/ also waits for a person, because no

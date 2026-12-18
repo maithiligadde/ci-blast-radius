@@ -5,6 +5,9 @@
     python3 build_before.py --drill version_skew  a release that changes several parts
     python3 build_before.py --changed-since main  this branch's changes, with main as live
 
+Every part's tests run REPEATS times. If the runs disagree, the result is
+"flaky" and the part is held like a failure: it never ships on a lucky run.
+
 A release is the set of parts that change, each with its new files. Normally the
 code in components/ is what customers run now: the live versions. With
 --changed-since, live is that git ref's components/ and the release is every
@@ -19,23 +22,36 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent  # this code, and the rules it trusts (components.json)
+REPO = {"dir": ROOT}  # the repo whose change is tested; risk_gate.py --repo points it elsewhere
 NEEDS = {name: part["needs"]
          for name, part in json.loads((ROOT / "components.json").read_text()).items()}
 NAMES = list(NEEDS)
 FAULTS = ROOT / "faults"
-DRILLS = sorted(p.name for p in FAULTS.iterdir() if p.is_dir() and p.name != "broken_component")
+DRILLS = sorted(p.name for p in FAULTS.iterdir()
+                if p.is_dir() and p.name not in ("broken_component", "pr_drills"))
 LIVE = {"components": ROOT / "components"}  # where the live versions come from
+REPEATS = 3  # runs per part; a part passes only if every run passes
 
 
-def passes(name, workspace):
-    """Run one component's tests, and say whether they passed."""
-    result = subprocess.run(
-        [sys.executable, "-m", "unittest", "discover",
-         "-s", f"components/{name}", "-t", "."],
-        cwd=workspace, capture_output=True, text=True,
-    )
-    return result.returncode == 0
+def run_tests(name, workspace, repeats=REPEATS):
+    """Run one part's tests several times in the same folder.
+
+    Returns "passed", "failed", or "flaky (passed N of M)" when the runs
+    disagree, plus each run's output.
+    """
+    outputs, passed = [], 0
+    for _ in range(repeats):
+        result = subprocess.run(
+            [sys.executable, "-m", "unittest", "discover", "-v",
+             "-s", f"components/{name}", "-t", "."],
+            cwd=workspace, capture_output=True, text=True,
+        )
+        outputs.append(result.stdout + result.stderr)
+        passed += result.returncode == 0
+    if passed == repeats:
+        return "passed", outputs
+    return ("failed" if passed == 0 else f"flaky (passed {passed} of {repeats})"), outputs
 
 
 def test_everything(release):
@@ -47,7 +63,7 @@ def test_everything(release):
                         ignore=shutil.ignore_patterns("__pycache__"))
         for name, new_files in release.items():
             shutil.copytree(new_files, workspace / "components" / name, dirs_exist_ok=True)
-        return {name: passes(name, workspace) for name in NAMES}
+        return {name: run_tests(name, workspace)[0] for name in NAMES}
 
 
 def which_release():
@@ -70,14 +86,14 @@ def which_release():
 
 
 def git(*args):
-    return subprocess.run(["git", *args], cwd=ROOT, check=True,
+    return subprocess.run(["git", *args], cwd=REPO["dir"], check=True,
                           capture_output=True, text=True).stdout
 
 
 def release_from_git(ref):
     """Live = components/ at ref. Release = the parts whose files changed since ref."""
     live = Path(tempfile.mkdtemp(prefix="live-"))
-    archive = subprocess.run(["git", "archive", ref, "components"], cwd=ROOT,
+    archive = subprocess.run(["git", "archive", ref, "components"], cwd=REPO["dir"],
                              check=True, capture_output=True).stdout
     subprocess.run(["tar", "-x", "-C", str(live)], input=archive, check=True)
     LIVE["components"] = live / "components"
@@ -86,16 +102,16 @@ def release_from_git(ref):
                if path.count("/") >= 2}
     parts = sorted(changed & set(NAMES))
     print(f"Live: {ref}. Changed since then: {', '.join(parts) or 'no parts'}")
-    return {name: ROOT / "components" / name for name in parts}
+    return {name: REPO["dir"] / "components" / name for name in parts}
 
 
 def main():
     results = test_everything(which_release())
 
-    for name, ok in results.items():
-        print(f"  {name:<10} {'passed' if ok else 'FAILED'}")
+    for name, status in results.items():
+        print(f"  {name:<10} {status if status == 'passed' else status.upper()}")
 
-    everything_passed = all(results.values())
+    everything_passed = all(status == "passed" for status in results.values())
     shipped = len(NAMES) if everything_passed else 0
     print(f"\nShipped {shipped} of {len(NAMES)}")
     return 0 if everything_passed else 1

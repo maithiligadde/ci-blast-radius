@@ -40,8 +40,10 @@ def decide(results, holds):
                 verdicts[name] = holds[name]
             elif held:
                 verdicts[name] = "waits for " + ", ".join(held)
-            elif not results[name]:
+            elif results[name] == "failed":
                 verdicts[name] = "its own tests failed"
+            elif results[name] != "passed":
+                verdicts[name] = f"its own tests are {results[name]}"
             else:
                 verdicts[name] = "ships"
         return verdicts[name]
@@ -63,8 +65,8 @@ def live_check(release):
         results = test_everything(going_out)
         verdicts = decide(results, holds)
         hold = {name: verdicts[name] for name in going_out if verdicts[name] != "ships"}
-        for name, ok in results.items():
-            if not ok and name not in going_out:  # live code breaking next to new parts
+        for name, status in results.items():
+            if status != "passed" and name not in going_out:  # live code breaking next to new parts
                 for culprit in sorted(relies_on(name) & going_out.keys()):
                     hold.setdefault(culprit, f"would break live {name}")
         if not hold:

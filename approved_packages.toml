@@ -1,0 +1,11 @@
+# Packages the pipeline may install, each pinned to one exact version.
+#
+# The shop and the gate use only Python's standard library, so the list is
+# empty. To add one, a person checks it is the real, maintained package (not a
+# look-alike name), picks the version, and adds a line such as:
+#
+#   somepackage = "1.2.3"
+#
+# Changes to this file always wait for a person (see risk_policy.toml).
+
+[packages]
