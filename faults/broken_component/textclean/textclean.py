@@ -1,4 +1,4 @@
-"""A bad change to textclean: it forgets to lower the capitals."""
+"""Tidies text that people type in."""
 
 
 def clean(text):

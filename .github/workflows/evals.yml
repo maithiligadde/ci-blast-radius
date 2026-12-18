@@ -1,0 +1,48 @@
+# The diagnoser's evals (evals/run_evals.py): a change to its prompt, model or
+# cases must still get the drills right, resist injected text, answer the
+# same way every run, and stay inside its token budget. Like a test suite,
+# for the AI part.
+#
+# It only runs when the diagnoser or its evals change, because every run
+# calls the API and costs money (about 57 calls). Pull requests from forks
+# get no secrets, so they can't spend the key; collaborators' pull requests
+# can, which is why the files it runs always wait for a person.
+
+name: evals
+
+on:
+  pull_request:
+    paths:
+      - diagnose.py
+      - evals/**
+      - components.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnoser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: run the evals
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then echo "No ANTHROPIC_API_KEY secret: evals not run."; exit 0; fi
+          python -m pip install --quiet -r evals/requirements.txt
+          python evals/run_evals.py
+      - name: keep every answer
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evals-run${{ github.run_id }}-${{ github.run_attempt }}
+          path: evals/results/
+          if-no-files-found: ignore

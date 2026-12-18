@@ -1,4 +1,4 @@
-"""A bad change to pricing: it adds instead of multiplying."""
+"""Works out what an order costs."""
 
 
 def total(price, quantity):

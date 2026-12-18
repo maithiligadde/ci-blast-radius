@@ -1,0 +1,2 @@
+# HTTP client for the stock checker
+reqeusts==2.32.5

@@ -1,0 +1,16 @@
+drill = "wrong_test"
+story = "An agent adds a search test that expects one tea for 'TEA', but the menu has two. The code is right; the test is wrong. Blocked, correctly: but the fix is in the test, not the code."
+bad_change = "yes"
+labels = ["by-agent"]
+
+[expect]
+verdict = "blocked"
+says = "search its own tests failed"
+
+[[edit]]
+file = "components/search/test_search.py"
+pattern = '(        self\.assertEqual\(find\(" green ", \["Green Tea", "Coffee"\]\), \["Green Tea"\]\)\n)'
+replace = '''\1
+    def test_finds_every_tea(self):
+        self.assertEqual(find("TEA", MENU), ["Green Tea"])
+'''

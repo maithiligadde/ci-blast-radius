@@ -33,6 +33,8 @@ paths = [
   "approved_packages.toml", # the packages anyone may install
   "test_part.py",           # how each part's tests are run
   "drills.py",              # the drills that prove the gate works
+  "diagnose.py",            # the AI that advises on held changes
+  "evals/",                 # its evals: cases, answer keys, bars
   "faults/",
   "requirements",           # package versions, if we ever add any
 ]

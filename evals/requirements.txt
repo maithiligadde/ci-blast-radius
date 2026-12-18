@@ -1,0 +1,3 @@
+# Only the diagnoser and its evals need a package; the gate needs none.
+# Must match approved_packages.toml exactly, or the supply-chain check blocks it.
+anthropic==2.22.0
