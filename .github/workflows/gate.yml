@@ -15,6 +15,10 @@
 # decision, its answer is never read by the gate, and it has no tools, so
 # text in the change that tries to talk it into approving can't ship
 # anything. It only runs if the ANTHROPIC_API_KEY secret is set.
+#
+# It is its own job with its own token: it installs a package from PyPI and
+# holds the API key, so it gets no "statuses: write". Even a bad package
+# there could only post a comment, never the gate's verdict.
 
 name: risk gate
 
@@ -30,6 +34,9 @@ jobs:
     if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      held: ${{ steps.held.outputs.held }}
+      base: ${{ steps.held.outputs.base }}
     permissions:
       contents: read
       actions: read         # read the ship check's report and when commits arrived
@@ -87,15 +94,12 @@ jobs:
         run: |
           gh api "repos/$REPO/statuses/$HEAD_SHA" -f state=error -f context="risk gate" \
             -f description="the gate itself failed: see the run" -f target_url="$RUN_URL" > /dev/null
-      - name: ask the diagnoser, advice only
+      - name: hand a held change to the diagnoser
+        id: held
         if: always() && steps.decide.outcome == 'failure'
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
-          if [ -z "$ANTHROPIC_API_KEY" ]; then echo "No ANTHROPIC_API_KEY secret: no diagnosis."; exit 0; fi
-          BASE=$(python -c 'import json; print(json.load(open("pr.json"))["baseRefName"])')
-          python -m pip install --quiet -r evals/requirements.txt
-          python diagnose.py --base "origin/$BASE" --head "$HEAD_SHA" --logs ship-check/logs --comment-pr "$PR"
+          echo "held=yes" >> "$GITHUB_OUTPUT"
+          echo "base=$(python -c 'import json; print(json.load(open("pr.json"))["baseRefName"])')" >> "$GITHUB_OUTPUT"
       - name: keep this run's events.csv row
         if: always() && steps.pr.outputs.current == 'yes'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -103,3 +107,36 @@ jobs:
           name: event-pr${{ github.event.workflow_run.pull_requests[0].number }}-run${{ github.run_id }}-${{ github.run_attempt }}
           path: event.csv
           if-no-files-found: ignore
+
+  diagnose:
+    needs: decide
+    if: always() && needs.decide.outputs.held == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read         # the ship check's test output
+      pull-requests: write  # post the diagnosis as a comment
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      BASE: ${{ needs.decide.outputs.base }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: ask the diagnoser, advice only
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then echo "No ANTHROPIC_API_KEY secret: no diagnosis."; exit 0; fi
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --no-tags origin "pull/$PR/head"
+          gh run download "$RUN_ID" --repo "$REPO" -n ship-check -D ship-check || echo "no test output"
+          python -m pip install --quiet -r evals/requirements.txt
+          python diagnose.py --base "origin/$BASE" --head "$HEAD_SHA" --logs ship-check/logs --comment-pr "$PR"

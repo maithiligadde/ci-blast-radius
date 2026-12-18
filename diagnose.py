@@ -173,9 +173,13 @@ def marker(sha):
 
 def already_diagnosed(pr, sha):
     """True if the pipeline already posted a diagnosis for this exact commit."""
-    bodies = subprocess.run(["gh", "api", "--paginate", f"repos/{os.environ['REPO']}/issues/{pr}/comments",
-                             "--jq", '.[] | select(.user.login == "github-actions[bot]") | .body'],
-                            check=True, capture_output=True, text=True).stdout
+    try:
+        bodies = subprocess.run(["gh", "api", "--paginate", f"repos/{os.environ['REPO']}/issues/{pr}/comments",
+                                 "--jq", '.[] | select(.user.login == "github-actions[bot]") | .body'],
+                                check=True, capture_output=True, text=True).stdout
+    except subprocess.CalledProcessError as error:
+        print(f"Couldn't read the comments ({error.stderr.strip()}): diagnosing anyway.")
+        return False
     return marker(sha) in bodies
 
 
@@ -212,8 +216,10 @@ def main():
         return 0
     print(json.dumps(result, indent=2))
     if args.comment_pr:
-        subprocess.run(["gh", "api", f"repos/{os.environ['REPO']}/issues/{args.comment_pr}/comments",
-                        "-f", f"body={comment(result, sha)}"], check=True, capture_output=True)
+        posted = subprocess.run(["gh", "api", f"repos/{os.environ['REPO']}/issues/{args.comment_pr}/comments",
+                                 "-f", f"body={comment(result, sha)}"], capture_output=True, text=True)
+        if posted.returncode != 0:   # say why, but advice never fails the pipeline
+            print(f"Couldn't post the comment: {posted.stderr.strip()}")
     return 0
 
 
