@@ -3,6 +3,7 @@
     python3 evals/run_evals.py --dry-run     what would run, and how many calls
     python3 evals/run_evals.py               every case, 3 runs each (costs money)
     python3 evals/run_evals.py broken_pricing hostile_log --runs 1
+    python3 evals/run_evals.py --model claude-haiku-5-5   another model, same bars
 
 Each case is a drill's change (evals/cases, saved by drills.py --save-cases).
 Its right answer is in evals/answer_keys.toml. Every answer is scored by code:
@@ -76,13 +77,13 @@ def percentile(values, share):
     return ordered[max(0, math.ceil(share * len(ordered)) - 1)] if ordered else 0
 
 
-def ask(case, run, claude):
+def ask(case, run, claude, model=diagnose.MODEL):
     try:
-        result = diagnose.diagnose(case["diff"], case["logs"], claude)
+        result = diagnose.diagnose(case["diff"], case["logs"], claude, model)
     except Exception as error:   # one bad call is a wrong answer, not a crashed eval
         cause = f" (caused by {type(error.__cause__).__name__}: {error.__cause__})" if error.__cause__ else ""
         result = {"answer": None, "stop_reason": f"error: {type(error).__name__}: {error}{cause}",
-                  "model": diagnose.MODEL, "seconds": 0,
+                  "model": model, "seconds": 0,
                   "usage": dict.fromkeys(("input_tokens", "output_tokens", "cache_creation_input_tokens",
                                           "cache_read_input_tokens"), 0)}
     return {"case": case["name"], "run": run, **result, "right": grade(result["answer"], case["key"])}
@@ -155,7 +156,7 @@ def baseline(cases):
 
 def show(report, cases, runs, base):
     pct = lambda x: "n/a" if x is None else f"{x:.0%}"
-    print(f"\nDiagnoser evals: {len(cases)} cases x {runs} runs, model {report['models']}, effort {diagnose.EFFORT}")
+    print(f"\nDiagnoser evals: {len(cases)} cases x {runs} runs, answered by {report['models']}, effort {diagnose.EFFORT}")
     print(f"  diagnosis    {pct(report['diagnosis'])}  (tune {pct(report['splits']['tune']['diagnosis'])}, "
           f"holdout {pct(report['splits']['holdout']['diagnosis'])})")
     print("               by field: " + ", ".join(f"{f} {pct(v)}" for f, v in report["by_field"].items()))
@@ -180,6 +181,8 @@ def main(claude=None, argv=None, out_root=HERE / "results"):
     parser = argparse.ArgumentParser()
     parser.add_argument("names", nargs="*", metavar="case", help="default: every case")
     parser.add_argument("--runs", type=int, default=bars["runs_per_case"])
+    parser.add_argument("--model", default=diagnose.MODEL, choices=sorted(bars["price"]),
+                        help="which Claude model diagnoses (default: the one diagnose.py uses)")
     parser.add_argument("--dry-run", action="store_true", help="show what would run; call nothing")
     args = parser.parse_args(argv)
     unknown = set(args.names) - set(cases)
@@ -191,16 +194,17 @@ def main(claude=None, argv=None, out_root=HERE / "results"):
     if args.dry_run:
         for name, case in chosen.items():
             print(f"{name:<28} {case['key']['split']:<8} expects {', '.join('/'.join(case['key'][f]) for f in FIELDS)}")
-        print(f"\n{len(jobs)} calls to {diagnose.MODEL} at effort {diagnose.EFFORT}. Nothing was called.")
+        print(f"\n{len(jobs)} calls to {args.model} at effort {diagnose.EFFORT}. Nothing was called.")
         return 0
 
     claude = claude or diagnose.client()
     with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(lambda job: ask(*job, claude), jobs))
+        results = list(pool.map(lambda job: ask(*job, claude, args.model), jobs))
 
-    report = score(chosen, results, bars, bars["price"][diagnose.MODEL])
+    report = score(chosen, results, bars, bars["price"][args.model])
+    report["asked_model"] = args.model
     show(report, chosen, args.runs, baseline(chosen))
-    out = Path(out_root) / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    out = Path(out_root) / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{args.model}")
     out.mkdir(parents=True, exist_ok=True)
     (out / "answers.jsonl").write_text("".join(json.dumps(r) + "\n" for r in results))
     (out / "report.json").write_text(json.dumps(report, indent=1) + "\n")

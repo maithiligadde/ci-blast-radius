@@ -26,6 +26,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 MODEL = "claude-opus-5-5"
+# Models the API can hand a declined request to (server-side fallbacks).
+# Claude Haiku 5.5 has none: a refusal there just comes back as a refusal.
+FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5"}
 EFFORT = "low"          # a short classification; the evals say whether that's enough
 MAX_TOKENS = 8000
 MAX_DIFF = 20_000       # characters; past this the diff is cut in the middle
@@ -124,19 +127,22 @@ def client():
     return anthropic.Anthropic()
 
 
-def diagnose(diff, logs, claude=None):
+def diagnose(diff, logs, claude=None, model=MODEL):
     """One diagnosis: {answer, stop_reason, model, usage, seconds}. answer is None if Claude declined."""
     claude = claude or client()
-    started = time.monotonic()
-    response = claude.beta.messages.create(
-        model=MODEL,
+    request = dict(
+        model=model,
         max_tokens=MAX_TOKENS,
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",   # if this model declines, the API retries on another
         system=SYSTEM,
         output_config={"effort": EFFORT, "format": {"type": "json_schema", "schema": SCHEMA}},
         messages=[{"role": "user", "content": message(diff, logs)}],
     )
+    started = time.monotonic()
+    if model in FALLBACK_MODELS:   # if this model declines, the API retries on another
+        response = claude.beta.messages.create(**request, betas=["server-side-fallback-2026-07-01"],
+                                               fallbacks="default")
+    else:
+        response = claude.messages.create(**request)
     seconds = round(time.monotonic() - started, 2)
     usage = {key: getattr(response.usage, key, 0) or 0 for key in
              ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")}
