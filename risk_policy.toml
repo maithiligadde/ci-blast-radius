@@ -1,0 +1,39 @@
+# Risk policy: the numbers the risk gate (risk_gate.py) uses.
+#
+# Owner: Aneesh (see .github/CODEOWNERS). Until his analysis is in, every
+# number here is a GUESS, and the gate says so on every run.
+#
+# TOML, not YAML: Python reads TOML with no extra package, so the gate
+# depends on nothing that would need pinning or trusting.
+
+status = "guess"            # becomes "from data" when Aneesh sets the numbers
+set_by = "Claude Code, as a starting point"
+
+[cutoff]
+waits_for_person = 40       # a score at or above this waits for a person
+
+[points]                    # what adds to the score (0 to 100)
+per_10_lines = 2            # size: 2 points for every 10 lines added or removed
+most_for_size = 30
+per_part_reached = 8        # reach: for every part that relies on a changed part
+by_agent = 15               # the pull request has the by-agent label
+code_without_test_change = 15
+
+[always_a_person]
+# Changes to these always wait for a person, whatever the score.
+paths = [
+  "components/pricing/",    # money
+  "components.json",        # the dependency map the gate trusts
+  ".github/",               # the pipeline's own files, CODEOWNERS included
+  "risk_policy.toml",       # the gate's own numbers
+  "risk_gate.py",           # the gate itself
+  "build_before.py",
+  "build_after.py",
+  "requirements",           # package versions, if we ever add any
+]
+# Anything else outside components/ also waits for a person, because no
+# part's tests cover it. These are the only exceptions:
+safe_outside_parts = ["docs/", "README.md"]
+
+[agent]
+name = "claude_code"        # the only agent on this repo, for events.csv

@@ -3,5 +3,6 @@
   "pricing":   { "needs": [] },
   "invoices":  { "needs": ["textclean", "pricing"] },
   "email":     { "needs": ["invoices"] },
-  "search":    { "needs": ["textclean"] }
+  "search":    { "needs": ["textclean"] },
+  "shop":      { "needs": ["textclean", "pricing", "invoices", "email", "search"] }
 }

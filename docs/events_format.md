@@ -1,7 +1,9 @@
 # events.csv: the gate's run log (draft for Aneesh)
 
-One row for each change to the tea shop that goes through the gate. The gate
-writes it; Aneesh reads it. This file is the whole contract between the
+One row each time the risk gate decides on a change to the tea shop
+(`risk_gate.py`; each pull request run uploads its row as an artifact). A change
+can be decided more than once, for example after an approval or new commits:
+the latest row for a `change_id` counts. The gate writes it; Aneesh reads it. This file is the whole contract between the
 pipeline and his analysis, so changes to it are agreed by both.
 
 Status: draft, Thu 17 Dec. Aneesh may ask for columns to be added or renamed.
@@ -14,12 +16,12 @@ Status: draft, Thu 17 Dec. Aneesh may ask for columns to be added or renamed.
 | 2 | opened_at | When the change was proposed | UTC time, ISO 8601 | yes: PR created |
 | 3 | author | Who wrote it | `agent` or `human` | yes |
 | 4 | agent_name | Which agent, if any | `claude_code`, `codex`, `copilot`, `devin`, `cursor`, `none` | yes: the agent column |
-| 5 | parts_touched | Which of the five parts it changes | names joined by `;`, e.g. `pricing;invoices` | no (AIDev has file names instead) |
+| 5 | parts_touched | Which of the six parts it changes (the shop is the sixth) | names joined by `;`, e.g. `pricing;invoices` | no (AIDev has file names instead) |
 | 6 | files_changed | How many files | whole number | yes |
 | 7 | lines_added | Lines added | whole number | yes |
 | 8 | lines_deleted | Lines removed | whole number | yes |
 | 9 | touches_sensitive | Changes package versions, the pipeline's own files (`.github/workflows/`) or config | `yes` / `no` | yes: from file names |
-| 10 | blast_radius | How many other parts need the touched parts, directly or through another part | 0 to 4 | no |
+| 10 | blast_radius | How many other parts need the touched parts, directly or through another part | 0 to 5 | no |
 | 11 | tests_passed | Did every check pass | `yes` / `no` | no |
 | 12 | risk_score | The gate's score | 0 to 100 | no |
 | 13 | verdict | What the gate decided | `ships`, `waits_for_person`, `blocked` | no |
@@ -47,7 +49,8 @@ them against the dataset card (huggingface.co/datasets/hao-li/AIDev).
    flagged, and how many of those were bad. Pick the score where the flagged
    changes fit what reviewers can handle and most bad changes are caught.
    AIDev adds the real-world side: which kinds of agent change get rejected.
-   His answer becomes `risk_policy.yml`.
+   His answer becomes `risk_policy.toml` (TOML, so the gate needs no extra package
+to read it).
 2. **Both mistakes, before vs after.**
    - Let through: `verdict = ships` and `bad_change = yes`.
    - Held for nothing: `verdict` is `waits_for_person` or `blocked`, and

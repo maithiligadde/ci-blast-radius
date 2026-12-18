@@ -1,15 +1,22 @@
-# Step 2: checks run on every change, without anyone remembering to run them.
+# Checks that run on every change, without anyone remembering to run them.
 #
-# - parts:  reads components.json, so the list of parts lives in one place.
-# - test:   one job per part. fail-fast is off, so one broken part never
-#           cancels the others' checks.
-# - gate:   on pull requests, ship what's safe: main is live, the pull
-#           request's changed parts are the release, with the live check.
+# - parts:       reads components.json, so the list of parts lives in one place.
+# - test:        one job per part. fail-fast is off, so one broken part never
+#                cancels the others' checks.
+# - test-gate:   the gate's own tests.
+# - risk-gate:   on pull requests (step 3). Ship what's safe runs first, with
+#                main as live; then the change is scored and either ships on
+#                its own, waits for a person, or is blocked. Uploads its
+#                events.csv row.
+# - drop-stale-approval: when new commits arrive, removes the risk-approved
+#                label, so an approval never covers code the person didn't see.
 #
 # Security choices:
 # - Actions are pinned to exact commits, not tags. A tag can be moved to
-#   other code; that is how the tj-actions attack spread in 2025.
-# - The workflow's token can only read the repo.
+#   other code; that is how the tj-actions attack spread in 2025. The repo
+#   setting also refuses unpinned actions.
+# - The token can only read, except in drop-stale-approval, which may edit
+#   labels and never checks out or runs the pull request's code.
 # - checkout does not leave the token behind for later steps.
 # - Values from GitHub go through env, never straight into a shell command.
 
@@ -17,6 +24,7 @@ name: checks
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
 
@@ -56,9 +64,22 @@ jobs:
           PART: ${{ matrix.part }}
         run: python -m unittest discover -s "components/$PART" -t . -v
 
-  gate:
+  test-gate:
+    name: test the gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python -m unittest discover -s tests -t . -v
+
+  risk-gate:
     if: github.event_name == 'pull_request'
-    name: ship what's safe
+    name: risk gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -69,7 +90,34 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - name: decide what ships
+      - name: decide
         env:
           BASE: ${{ github.base_ref }}
-        run: python build_after.py --changed-since "origin/$BASE"
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_OPENED_AT: ${{ github.event.pull_request.created_at }}
+        run: python risk_gate.py --base "origin/$BASE" --labels "$LABELS" --action "$ACTION" --event-out event.csv
+      - name: keep this run's events.csv row
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: event-pr${{ github.event.pull_request.number }}-run${{ github.run_id }}-${{ github.run_attempt }}
+          path: event.csv
+          if-no-files-found: ignore
+
+  drop-stale-approval:
+    if: github.event_name == 'pull_request' && github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'risk-approved')
+    name: drop stale approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      pull-requests: write
+      issues: write
+    steps:
+      - name: remove risk-approved after new commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: gh api -X DELETE "repos/$REPO/issues/$PR_NUMBER/labels/risk-approved"
