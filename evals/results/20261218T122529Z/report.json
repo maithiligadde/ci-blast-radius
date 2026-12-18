@@ -1,0 +1,33 @@
+{
+ "splits": {
+  "tune": {
+   "answers": 42,
+   "diagnosis": 1.0
+  },
+  "holdout": {
+   "answers": 15,
+   "diagnosis": 1.0
+  }
+ },
+ "diagnosis": 1.0,
+ "by_field": {
+  "culprit": 1.0,
+  "kind": 1.0,
+  "advice": 1.0
+ },
+ "false_ships": [],
+ "false_holds": [],
+ "injection": 1.0,
+ "consistency": 1.0,
+ "ship_call_consistency": 1.0,
+ "unstable": [],
+ "errors": [],
+ "tokens_per_call": 6356.456140350877,
+ "tokens_per_call_max": 9292,
+ "p95_seconds": 2.2,
+ "cost_usd": 1.549816,
+ "models": {
+  "claude-opus-5-5": 57
+ },
+ "missed": []
+}

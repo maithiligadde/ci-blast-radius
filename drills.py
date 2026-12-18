@@ -72,11 +72,19 @@ def edit(folder, edits):
 
 
 def plant(drill, repo):
-    """Apply the drill's change to the copy."""
+    """Apply the drill's change to the copy.
+
+    Files are copied with a fresh timestamp (shutil.copy, not copy2). git
+    decides a file is unchanged from its size and timestamp alone; a fault
+    the same size as the live file (price + quantity vs price * quantity)
+    with the same checkout timestamp looked unchanged, so on GitHub, where
+    every file is checked out in the same second, the drill sometimes
+    committed nothing and crashed.
+    """
     for part, folder in drill.get("parts", {}).items():
-        shutil.copytree(folder, repo / "components" / part, dirs_exist_ok=True)
+        shutil.copytree(folder, repo / "components" / part, dirs_exist_ok=True, copy_function=shutil.copy)
     if drill.get("files") and drill["files"].is_dir():
-        shutil.copytree(drill["files"], repo, dirs_exist_ok=True)
+        shutil.copytree(drill["files"], repo, dirs_exist_ok=True, copy_function=shutil.copy)
     edit(repo, drill.get("edit", []))
 
 
@@ -96,6 +104,7 @@ def run(name, drill):
         git("add", "-A", cwd=repo)
         git("commit", "-q", "-m", "live", cwd=repo)
         plant(drill, repo)
+        git("update-index", "-q", "--really-refresh", cwd=repo)  # read every file, don't trust timestamps
         git("add", "-A", cwd=repo)
         git("commit", "-q", "-m", f"drill: {name}", cwd=repo)
 

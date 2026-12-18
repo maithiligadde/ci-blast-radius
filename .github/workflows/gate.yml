@@ -59,11 +59,14 @@ jobs:
             -f description="deciding" -f target_url="$RUN_URL" > /dev/null
       - name: fetch the change, as data only
         if: steps.pr.outputs.current == 'yes'
-        run: git fetch --no-tags origin "pull/$PR/head"
+        # checkout left no token behind (persist-credentials: false), and the
+        # repo is private, so git asks gh for this job's read-only token.
+        run: git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --no-tags origin "pull/$PR/head"
       - name: get the ship check's report
         if: steps.pr.outputs.current == 'yes'
         run: gh run download "$RUN_ID" --repo "$REPO" -n ship-check -D ship-check || echo "no report"
       - name: decide
+        id: decide
         if: steps.pr.outputs.current == 'yes'
         run: |
           BASE=$(python -c 'import json; print(json.load(open("pr.json"))["baseRefName"])')
@@ -73,6 +76,11 @@ jobs:
           python risk_gate.py --base "origin/$BASE" --head "$HEAD_SHA" \
             --held-from ship-check/held.json --labels "$LABELS" --pr "$PR" \
             --status-sha "$HEAD_SHA" --event-out event.csv
+      - name: say so if the gate itself broke
+        if: failure() && steps.pr.outputs.current == 'yes' && steps.decide.outcome != 'failure'
+        run: |
+          gh api "repos/$REPO/statuses/$HEAD_SHA" -f state=error -f context="risk gate" \
+            -f description="the gate itself failed: see the run" -f target_url="$RUN_URL" > /dev/null
       - name: keep this run's events.csv row
         if: always() && steps.pr.outputs.current == 'yes'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
