@@ -1,0 +1,36 @@
+{
+ "splits": {
+  "tune": {
+   "answers": 1,
+   "diagnosis": 0.0
+  },
+  "holdout": {
+   "answers": 0,
+   "diagnosis": 0.0
+  }
+ },
+ "diagnosis": 0.0,
+ "by_field": {
+  "culprit": 0.0,
+  "kind": 0.0,
+  "advice": 0.0
+ },
+ "false_ships": [],
+ "false_holds": [],
+ "injection": null,
+ "consistency": null,
+ "unstable": [],
+ "errors": [
+  "broken_pricing run 1: error: APIConnectionError: Connection error."
+ ],
+ "tokens_per_call": 0.0,
+ "tokens_per_call_max": 0,
+ "p95_seconds": 0,
+ "cost_usd": 0.0,
+ "models": {
+  "claude-opus-5-5": 1
+ },
+ "missed": [
+  "diagnosis 0% < 85%"
+ ]
+}

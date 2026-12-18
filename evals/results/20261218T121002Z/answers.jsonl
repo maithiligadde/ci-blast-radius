@@ -1,0 +1,1 @@
+{"case": "broken_pricing", "run": 1, "answer": null, "stop_reason": "error: APIConnectionError: Connection error.", "model": "claude-opus-5-5", "seconds": 0, "usage": {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}, "right": {"culprit": false, "kind": false, "advice": false}}
