@@ -1,0 +1,88 @@
+# Step 5: every merge to main is released as a canary, and rolled back on its
+# own if it hurts customers.
+#
+# The commit main had before is "stable", the new one is "canary" (canary.py).
+# 10% of fake customers go to the canary, then 50%, then everyone; any
+# rollback rule in slo.toml (wrong answers, latency, memory, CPU) sends them
+# all back to stable at once. This is a simulation on the runner: the shop
+# has no servers of its own. The decision logic is what a real deploy would use.
+#
+# The result is posted on the commit as the "release" status, kept as this
+# release's events.csv row (canary, shipped_at, minutes_to_restore), and
+# added to the error-budget ledger. The ledger travels from one release to
+# the next as an artifact; gate.yml reads the newest one, and when the
+# budget is spent every change waits for a person (error_budget.py).
+#
+# A rolled-back release is red on main. The code is still merged: a person
+# reverts it, through the gate like any change.
+
+name: release
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release           # one at a time, so no ledger line is lost
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  canary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read        # the last release's ledger
+      statuses: write      # the "release" status on the commit
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      BEFORE: ${{ github.event.before }}
+      SHA: ${{ github.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: get the last release's error budget
+        run: |
+          for id in $(gh run list --repo "$REPO" --workflow release --branch main --limit 20 \
+                        --json databaseId -q '.[].databaseId'); do
+            [ "$id" = "$GITHUB_RUN_ID" ] && continue
+            gh run download "$id" --repo "$REPO" -n error-budget -D budget 2>/dev/null && break
+          done
+          mkdir -p budget
+          touch budget/error_budget.jsonl
+          python error_budget.py budget/error_budget.jsonl
+      - name: release to 10%, then 50%, then everyone
+        run: |
+          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "No earlier commit on main to compare with: nothing to release against."; exit 0
+          fi
+          python canary.py --base "$BEFORE" --head "$SHA" --status-sha "$SHA" \
+            --json release.json --event-out event.csv --ledger budget/error_budget.jsonl
+      - name: error budget after this release
+        if: always()
+        run: python error_budget.py budget/error_budget.jsonl
+      - name: keep the error-budget ledger for the next release
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: error-budget
+          path: budget/error_budget.jsonl
+          retention-days: 90
+      - name: keep this release's events.csv row
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: event-release-run${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            event.csv
+            release.json
+          if-no-files-found: ignore

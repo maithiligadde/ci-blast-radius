@@ -1,0 +1,12 @@
+drill = "memory_leak"
+story = "Invoices keeps a 2 MB copy of every invoice it writes, for a feature never finished, and never lets go. Every answer is right and fast; memory climbs until the server dies. Only memory shows it."
+bad_change = "yes"
+
+[expect]
+canary = "rolled_back"
+signal = "memory"
+
+[[edit]]
+file = "components/invoices/invoices.py"
+pattern = '\n\ndef invoice_line\(item, price, quantity\):\n    return '
+replace = '\n\n_SENT = []   # every invoice, for re-sending later\n\n\ndef invoice_line(item, price, quantity):\n    _SENT.append(b"#" * 2_000_000)\n    return '

@@ -39,6 +39,7 @@ from pathlib import Path
 
 from build_after import live_check, relies_on
 from build_before import NAMES, REPO, ROOT, git, release_from_git
+from error_budget import freeze_reason
 from supply_chain import load_approved, problems as supply_chain_problems
 
 # Every rule is read before anything from the change under review runs.
@@ -180,6 +181,7 @@ def main():
     parser.add_argument("--pr", help="pull request number, to check the approval on GitHub")
     parser.add_argument("--status-sha", help="post the verdict as a commit status on this commit")
     parser.add_argument("--event-out", help="append this run's events.csv row here")
+    parser.add_argument("--budget-ledger", help="the error-budget ledger from the last release (step 5)")
     args = parser.parse_args()
     REPO["dir"] = Path(args.repo).resolve()
     labels = set(json.loads(args.labels or "[]"))
@@ -198,6 +200,9 @@ def main():
     person = needs_a_person(changes)
     gone = removed_tests(git("diff", "--no-color", "-U0", f"{args.base}...{args.head}"))
     person += [(path, f"removes the test `{name}`") for path, name in gone]
+    frozen = freeze_reason(args.budget_ledger)
+    if frozen:   # releases hurt customers this month: every change waits for a person
+        person.append(("error budget", frozen))
     cutoff = POLICY["cutoff"]["waits_for_person"]
     approved, stale = "risk-approved" in labels, False
     if approved and args.pr:

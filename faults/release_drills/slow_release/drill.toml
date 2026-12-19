@@ -1,0 +1,17 @@
+drill = "slow_release"
+story = "Pricing now asks a currency service for every price and waits 150 ms each time. Every answer is right and every test passes; customers just wait. Only latency shows it."
+bad_change = "yes"
+
+[expect]
+canary = "rolled_back"
+signal = "latency"
+
+[[edit]]
+file = "components/pricing/pricing.py"
+pattern = '"""Works out what an order costs\."""\n'
+replace = '"""Works out what an order costs."""\n\nimport time\n'
+
+[[edit]]
+file = "components/pricing/pricing.py"
+pattern = '    return price \* quantity'
+replace = '    time.sleep(0.15)   # look up the exchange rate\n    return price * quantity'

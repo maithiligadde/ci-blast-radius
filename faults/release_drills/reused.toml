@@ -1,0 +1,21 @@
+# Release drills that reuse a change from the gate's drills (drills.py), with
+# what the canary should do with it. The five broken parts are what the gate
+# blocks; here they stand for bugs that got past the tests some other way.
+# deleted_test is one the gate used to ship: the canary catches it anyway.
+
+[broken_pricing]
+expect = { canary = "rolled_back", signal = "wrong_answers" }
+[broken_email]
+expect = { canary = "rolled_back", signal = "wrong_answers" }
+[broken_invoices]
+expect = { canary = "rolled_back", signal = "wrong_answers" }
+[broken_search]
+expect = { canary = "rolled_back", signal = "wrong_answers" }
+[broken_textclean]
+expect = { canary = "rolled_back", signal = "wrong_answers" }
+[deleted_test]
+expect = { canary = "rolled_back", signal = "wrong_answers" }
+[clean_docstring]
+expect = { canary = "promoted" }
+[scary_refactor]
+expect = { canary = "promoted" }
