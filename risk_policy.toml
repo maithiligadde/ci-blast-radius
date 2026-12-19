@@ -46,5 +46,9 @@ paths = [
 # part's tests cover it. These are the only exceptions:
 safe_outside_parts = ["docs/", "README.md"]
 
+[docs_only]                 # a change to nothing but safe_outside_parts
+most_lines = 500            # up to this size it gets no size points, and ships only
+                            # if the diagnoser reads it and says "ship"; bigger: scored as usual
+
 [agent]
 name = "claude_code"        # the only agent on this repo, for events.csv

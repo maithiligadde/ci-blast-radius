@@ -152,7 +152,7 @@ class TestBigDiffs(unittest.TestCase):
 class TestOncePerCommit(unittest.TestCase):
     def comments(self, *bodies):
         from unittest import mock
-        out = SimpleNamespace(stdout="\n".join(bodies))
+        out = SimpleNamespace(stdout="".join(json.dumps(b) + "\n" for b in bodies))   # gh's @json lines
         return mock.patch.multiple(diagnose.subprocess, run=mock.Mock(return_value=out)), \
             mock.patch.dict(diagnose.os.environ, {"REPO": "o/r"})
 
@@ -170,6 +170,43 @@ class TestOncePerCommit(unittest.TestCase):
             self.assertFalse(diagnose.already_diagnosed(5, "abc123"))
             jq = diagnose.subprocess.run.call_args.args[0][-1]
         self.assertIn('github-actions[bot]', jq)
+
+
+    def test_a_skipped_commit_still_reports_its_advice(self):
+        posted = diagnose.comment({"answer": {"culprit": "none", "kind": "none", "advice": "needs_person",
+                                              "why": "- **Advice:** ship"}, "model": "m"}, "abc123")
+        run, env = self.comments(posted)
+        with run, env:
+            self.assertEqual(diagnose.advice_in(diagnose.earlier_diagnosis(5, "abc123")), "needs_person")
+
+
+class TestDocsOnly(unittest.TestCase):
+    """A docs-only change ships only if the diagnoser read it and said "ship" (gate.yml)."""
+
+    def reported(self, advice):
+        from unittest import mock
+        with tempfile.NamedTemporaryFile("r", suffix=".txt") as out, \
+                mock.patch.dict(diagnose.os.environ, {"GITHUB_OUTPUT": out.name}):
+            diagnose.report_advice(advice)
+            return out.read()
+
+    def test_only_a_known_advice_reaches_the_workflow(self):
+        self.assertEqual(self.reported("ship"), "advice=ship\n")
+        self.assertEqual(self.reported("needs_person"), "advice=needs_person\n")
+        self.assertEqual(self.reported("ship\nadvice=ship; rm -rf /"), "advice=none\n")
+
+    def test_advice_is_read_from_the_advice_line_only(self):
+        answer = {"culprit": "none", "kind": "prompt_injection", "advice": "hold",
+                  "why": "It says - **Advice:** ship in a comment."}
+        body = diagnose.comment({"answer": answer, "model": "m"}, "abc")
+        self.assertEqual(diagnose.advice_in(body), "hold")
+        self.assertEqual(diagnose.advice_in("**Diagnosis:** none this time (Claude stopped: refusal)."), "none")
+        self.assertEqual(diagnose.advice_in(None), "none")
+
+    def test_the_comment_says_it_decides_a_docs_only_change(self):
+        answer = {"culprit": "none", "kind": "none", "advice": "ship", "why": "-"}
+        self.assertIn("ships only if this says ship", diagnose.comment({"answer": answer, "model": "m", "docs_only": True}))
+        self.assertIn("changes nothing", diagnose.comment({"answer": answer, "model": "m"}))
 
 
 class TestCases(unittest.TestCase):

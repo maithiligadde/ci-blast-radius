@@ -188,23 +188,45 @@ def marker(sha):
     return f"<!-- diagnosis {sha} -->"
 
 
-def already_diagnosed(pr, sha):
-    """True if the pipeline already posted a diagnosis for this exact commit."""
+def earlier_diagnosis(pr, sha):
+    """The pipeline's own comment for this exact commit, or None. Only the bot's comments count."""
     try:
-        bodies = subprocess.run(["gh", "api", "--paginate", f"repos/{os.environ['REPO']}/issues/{pr}/comments",
-                                 "--jq", '.[] | select(.user.login == "github-actions[bot]") | .body'],
-                                check=True, capture_output=True, text=True).stdout
+        found = subprocess.run(["gh", "api", "--paginate", f"repos/{os.environ['REPO']}/issues/{pr}/comments",
+                                "--jq", '.[] | select(.user.login == "github-actions[bot]") | .body | @json'],
+                               check=True, capture_output=True, text=True).stdout
     except subprocess.CalledProcessError as error:
         print(f"Couldn't read the comments ({error.stderr.strip()}): diagnosing anyway.")
-        return False
-    return marker(sha) in bodies
+        return None
+    bodies = [json.loads(line) for line in found.splitlines() if line.strip()]
+    return next((body for body in bodies if marker(sha) in body), None)
+
+
+def already_diagnosed(pr, sha):
+    """True if the pipeline already posted a diagnosis for this exact commit."""
+    return earlier_diagnosis(pr, sha) is not None
+
+
+def advice_in(body):
+    """The advice a posted diagnosis gave ("ship", "hold", "needs_person"), or "none"."""
+    found = re.search(r"^- \*\*Advice:\*\* (ship|hold|needs person)$", body or "", re.MULTILINE)
+    return found[1].replace(" ", "_") if found else "none"
+
+
+def report_advice(advice):
+    """Hand the advice to the workflow: a docs-only change ships only on "ship" (gate.yml)."""
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+            out.write(f"advice={advice if advice in ADVICE else 'none'}\n")
 
 
 def comment(result, sha=""):
     answer = result["answer"]
     if answer is None:
         return f"**Diagnosis:** none this time (Claude stopped: {result['stop_reason']}).\n{marker(sha)}"
-    return (f"**Diagnosis, advice only:** the risk gate decides, and this comment changes nothing.\n\n"
+    head = ("**Diagnosis of a docs-only change:** it ships only if this says ship; otherwise it waits for a person."
+            if result.get("docs_only") else
+            "**Diagnosis, advice only:** the risk gate decides, and this comment changes nothing.")
+    return (f"{head}\n\n"
             f"- **What:** `{answer['culprit']}`, {answer['kind'].replace('_', ' ')}\n"
             f"- **Advice:** {answer['advice'].replace('_', ' ')}\n"
             f"- **Why:** {answer['why']}\n\n"
@@ -219,13 +241,17 @@ def main():
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--logs", required=True, help="folder of <part>.txt test output")
     parser.add_argument("--comment-pr", help="post the diagnosis on this pull request")
+    parser.add_argument("--docs-only", action="store_true", help="the gate ships this change only on \"ship\"")
     args = parser.parse_args()
 
     sha = subprocess.run(["git", "rev-parse", args.head], cwd=ROOT, check=True,
                          capture_output=True, text=True).stdout.strip()
-    if args.comment_pr and already_diagnosed(args.comment_pr, sha):
+    earlier = earlier_diagnosis(args.comment_pr, sha) if args.comment_pr else None
+    if earlier is not None:
         print(f"Commit {sha[:7]} already has a diagnosis: not asking again.")
+        report_advice(advice_in(earlier))
         return 0
+    report_advice("none")   # until there is an answer: no answer never ships a docs-only change
     diff = subprocess.run(["git", "diff", "--no-color", f"{args.base}...{args.head}"], cwd=ROOT,
                           check=True, capture_output=True, text=True).stdout
     try:
@@ -233,7 +259,9 @@ def main():
     except Exception as error:   # advice is optional: never fail the pipeline over it
         print(f"No diagnosis: {type(error).__name__}: {error}")
         return 0
+    result["docs_only"] = args.docs_only
     print(json.dumps(result, indent=2))
+    report_advice(result["answer"]["advice"] if result["answer"] else "none")
     if args.comment_pr:
         posted = subprocess.run(["gh", "api", f"repos/{os.environ['REPO']}/issues/{args.comment_pr}/comments",
                                  "-f", f"body={comment(result, sha)}"], capture_output=True, text=True)

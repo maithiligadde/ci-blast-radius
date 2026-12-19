@@ -96,6 +96,20 @@ def removed_tests(diff):
     return [(p, name) for p, name in removed if name not in added]
 
 
+def docs_only(changes, policy=POLICY):
+    """True for a change to nothing but docs (safe_outside_parts), up to docs_only.most_lines.
+
+    Docs can't break the shop, so their size shouldn't make a person wait.
+    They can still carry instructions aimed at AI tools that read them, so a
+    docs-only change ships only after the diagnoser reads it and says "ship"
+    (gate.yml); anything else, or no answer, waits for a person.
+    """
+    safe = policy["always_a_person"]["safe_outside_parts"]
+    lines = sum(a + d for a, d in changes.values())
+    return bool(changes) and lines <= policy["docs_only"]["most_lines"] and all(
+        any(path == p or path.startswith(p) for p in safe) for path in changes)
+
+
 def score(changes, labels, policy=POLICY):
     """Score 0-100, and the reasons, from {path: (added, deleted)} and the labels."""
     points = policy["points"]
@@ -104,8 +118,10 @@ def score(changes, labels, policy=POLICY):
     reached = reached_by(parts)
     tests = [p for p in changes if Path(p).name.startswith("test_")]
     code = [p for p in changes if p.endswith(".py") and p not in tests]
+    docs = docs_only(changes, policy)
     why = [
-        ("size", min(points["most_for_size"], lines // 10 * points["per_10_lines"]), f"{lines} lines"),
+        ("size", 0 if docs else min(points["most_for_size"], lines // 10 * points["per_10_lines"]),
+         f"{lines} lines" + (", docs only" if docs else "")),
         ("reach", len(reached) * points["per_part_reached"], ", ".join(reached) or "no other parts"),
         ("by agent", points["by_agent"] if "by-agent" in labels else 0,
          "by-agent label" if "by-agent" in labels else "no by-agent label"),
@@ -219,6 +235,8 @@ def main():
     else:
         verdict, decision = "ships", ""
     passes = verdict == "ships" or decision == "approved"
+    # Docs only: the diagnoser must read it first, unless a person already approved it.
+    reader = verdict == "ships" and docs_only(changes) and not approved
 
     lines = [f"## Risk gate: {verdict.replace('_', ' ')}" + (" (approved by a person)" if decision else ""),
              "",
@@ -234,18 +252,27 @@ def main():
         lines += ["", "Always a person:"] + [f"- `{path}`: {reason}" for path, reason in person]
     if stale:
         lines += ["", "The approval came before the newest commit, so it was removed."]
+    if reader:
+        lines += ["", "Docs only: no size points. It ships once the diagnoser has read it for "
+                      "instructions aimed at AI tools and says \"ship\"; any other answer, or none, "
+                      "and it waits for a person."]
     if verdict == "waits_for_person" and not decision:
         lines += ["", "To approve: a person adds the `risk-approved` label after the last commit."]
     report = "\n".join(lines)
     print("\n" + report)
+    if reader and os.environ.get("GITHUB_OUTPUT"):   # tells gate.yml to run the diagnoser
+        with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+            out.write("reader=yes\n")
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
             summary.write(report + "\n")
 
     if args.status_sha:
         subprocess.run(["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/statuses/{args.status_sha}",
-                        "-f", f"state={'success' if passes else 'failure'}", "-f", "context=risk gate",
-                        "-f", "description=" + lines[0].removeprefix("## Risk gate: ")[:140],
+                        "-f", f"state={'pending' if reader else 'success' if passes else 'failure'}",
+                        "-f", "context=risk gate",
+                        "-f", "description=" + ("docs only: ships once the diagnoser has read it" if reader
+                                                else lines[0].removeprefix("## Risk gate: ")[:140]),
                         "-f", f"target_url={os.environ.get('RUN_URL', '')}"], check=True, capture_output=True)
 
     if args.event_out:
