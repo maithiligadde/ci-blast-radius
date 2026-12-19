@@ -21,8 +21,8 @@ flowchart TB
     end
     subgraph after ["2 · After merge: does it hurt customers?"]
         direction LR
-        R["Canary<br/>10% → 50% → all"] -- healthy --> OK(["Everyone"])
-        R -- "hurts customers" --> RB["Rollback<br/>in ~3 s"] --> B[("Error budget<br/>spent: every change<br/>waits for a person")]
+        R["Canary<br/>10→50→100%"] -- healthy --> OK(["Everyone"])
+        R -- "hurts customers" --> RB["Rollback<br/>in ~3 s"] --> B[("Error budget<br/>spent = freeze")]
     end
     before --> after
 
@@ -48,7 +48,7 @@ flowchart TB
 | 2. Checks on every change | One GitHub job per part, each test run 3 times: runs that disagree count as flaky and fail. | `.github/workflows/checks.yml`, `test_part.py` | [#1](https://github.com/maithiligadde/ci-blast-radius/pull/1), the first pull request through them |
 | 3. Risk gate | Each pull request **ships**, **waits for a person** or is **blocked**. A score from size, reach, the agent label and missing test changes; money, the pipeline and the gate itself always wait for a person. The score can add a reviewer, never remove one. | `risk_gate.py`, `risk_policy.toml`, `.github/CODEOWNERS` | [#2](https://github.com/maithiligadde/ci-blast-radius/pull/2) |
 | 4. A gate the PR can't change | The decision runs from main (`workflow_run`) and never runs the pull request's code. Supply-chain checks: only approved, pinned packages; known vulnerabilities (OSV) blocked; actions pinned to commits. 20 planted faults, from a made-up package to a log that gives orders, all handled right. | `gate.yml`, `supply_chain.py`, `drills.py`, `faults/` | [#4](https://github.com/maithiligadde/ci-blast-radius/pull/4) |
-| 5. Canary release and error budget | Every merge goes to 10%, then 50%, then every customer. Fake customers check every answer, not only that the page loaded. Wrong answers, p95 latency, memory or CPU worse than stable rolls it back. Wrong answers spend a 30-day error budget; when it is spent, every change waits for a person. | `canary.py`, `error_budget.py`, `slo.toml`, `release.yml` | [#9](https://github.com/maithiligadde/ci-blast-radius/pull/9), first real release promoted, 0 wrong answers in 1,266 requests |
+| 5. Canary release and error budget | Every merge goes to 10%, then 50%, then every customer. Fake customers check every answer, not only that the page loaded. Wrong answers, p95 latency, memory or CPU worse than stable rolls it back. Wrong answers spend a 30-day error budget; when it is spent, changes freeze: every one waits for a person. | `canary.py`, `error_budget.py`, `slo.toml`, `release.yml` | [#9](https://github.com/maithiligadde/ci-blast-radius/pull/9), first real release promoted, 0 wrong answers in 1,266 requests |
 | 6. AI diagnoser with evals | When the gate holds a change, Claude reads the diff and the test output and comments: what broke, and ship, hold or needs a person. Advice only: it has no tools and cannot approve. A change to its prompt or model must pass evals like code passes tests. | `diagnose.py`, `evals/`, `.github/workflows/evals.yml` | [#5](https://github.com/maithiligadde/ci-blast-radius/pull/5), [#10](https://github.com/maithiligadde/ci-blast-radius/pull/10) |
 
 ## How we know it works
