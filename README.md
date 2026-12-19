@@ -10,32 +10,21 @@ pull requests and a real Claude model. Every claim below links to the pull
 request or run that shows it.
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 30, "rankSpacing": 40}}}%%
 flowchart TB
-    PR(["An AI agent opens a pull request"])
-
-    subgraph before ["Before merge: should this change ship?"]
-        C["Checks<br/>every part's tests, 3 runs each"]
-        G{"Risk gate<br/>runs from main,<br/>never the PR's code"}
-        D["Claude diagnoser<br/>says what broke<br/>advice only"]
-        P["A person decides"]
-        X["Blocked<br/>fix and push again"]
+    subgraph before ["1 · Before merge: should it ship?"]
+        direction LR
+        PR(["Pull request"]) --> G{"Tests +<br/>risk gate"}
+        G -- ships --> M[["Merge"]]
+        G -- waits --> D["Claude<br/>advice"] --> P["Person<br/>decides"] --> M
+        G -- blocked --> X["Fix it"]
     end
-
-    subgraph after ["After merge: does it hurt customers?"]
-        R["Canary release<br/>10% → 50% → everyone"]
-        OK(["Promoted to everyone"])
-        RB["Rolled back<br/>in about 3 seconds"]
-        B[("Error budget<br/>300 wrong answers<br/>per 30 days")]
+    subgraph after ["2 · After merge: does it hurt customers?"]
+        direction LR
+        R["Canary<br/>10→50→100%"] -- healthy --> OK(["Everyone"])
+        R -- "hurts customers" --> RB["Rollback<br/>in ~3 s"] --> B[("Error budget<br/>spent = freeze")]
     end
-
-    PR --> C --> G
-    G -- "low risk: ships" --> M
-    G -- "risky: waits" --> D --> P -- "approves" --> M
-    G -- "tests fail" --> X
-    M[["Merge to main"]] --> R
-    R -- "healthy" --> OK
-    R -- "wrong answers, slower,<br/>memory or CPU up" --> RB --> B
-    B -. "spent: every change<br/>waits for a person" .-> G
+    before --> after
 
     classDef good fill:#d8f3dc,stroke:#2d6a4f,color:#1b4332
     classDef bad fill:#ffe0e0,stroke:#b42318,color:#7a1010
@@ -46,7 +35,7 @@ flowchart TB
     class X,RB bad
     class P human
     class D ai
-    class PR,C,G,M,R,B step
+    class PR,G,M,R,B step
     style before fill:none,stroke:#98a2b3,stroke-dasharray:5 5
     style after fill:none,stroke:#98a2b3,stroke-dasharray:5 5
 ```
@@ -59,7 +48,7 @@ flowchart TB
 | 2. Checks on every change | One GitHub job per part, each test run 3 times: runs that disagree count as flaky and fail. | `.github/workflows/checks.yml`, `test_part.py` | [#1](https://github.com/maithiligadde/ci-blast-radius/pull/1), the first pull request through them |
 | 3. Risk gate | Each pull request **ships**, **waits for a person** or is **blocked**. A score from size, reach, the agent label and missing test changes; money, the pipeline and the gate itself always wait for a person. The score can add a reviewer, never remove one. | `risk_gate.py`, `risk_policy.toml`, `.github/CODEOWNERS` | [#2](https://github.com/maithiligadde/ci-blast-radius/pull/2) |
 | 4. A gate the PR can't change | The decision runs from main (`workflow_run`) and never runs the pull request's code. Supply-chain checks: only approved, pinned packages; known vulnerabilities (OSV) blocked; actions pinned to commits. 20 planted faults, from a made-up package to a log that gives orders, all handled right. | `gate.yml`, `supply_chain.py`, `drills.py`, `faults/` | [#4](https://github.com/maithiligadde/ci-blast-radius/pull/4) |
-| 5. Canary release and error budget | Every merge goes to 10%, then 50%, then every customer. Fake customers check every answer, not only that the page loaded. Wrong answers, p95 latency, memory or CPU worse than stable rolls it back. Wrong answers spend a 30-day error budget; when it is spent, every change waits for a person. | `canary.py`, `error_budget.py`, `slo.toml`, `release.yml` | [#9](https://github.com/maithiligadde/ci-blast-radius/pull/9), first real release promoted, 0 wrong answers in 1,266 requests |
+| 5. Canary release and error budget | Every merge goes to 10%, then 50%, then every customer. Fake customers check every answer, not only that the page loaded. Wrong answers, p95 latency, memory or CPU worse than stable rolls it back. Wrong answers spend a 30-day error budget; when it is spent, changes freeze: every one waits for a person. | `canary.py`, `error_budget.py`, `slo.toml`, `release.yml` | [#9](https://github.com/maithiligadde/ci-blast-radius/pull/9), first real release promoted, 0 wrong answers in 1,266 requests |
 | 6. AI diagnoser with evals | When the gate holds a change, Claude reads the diff and the test output and comments: what broke, and ship, hold or needs a person. Advice only: it has no tools and cannot approve. A change to its prompt or model must pass evals like code passes tests. | `diagnose.py`, `evals/`, `.github/workflows/evals.yml` | [#5](https://github.com/maithiligadde/ci-blast-radius/pull/5), [#10](https://github.com/maithiligadde/ci-blast-radius/pull/10) |
 
 ## How we know it works
