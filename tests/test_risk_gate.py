@@ -2,7 +2,7 @@
 
 import unittest
 
-from risk_gate import needs_a_person, part_of, reached_by, score
+from risk_gate import docs_only, needs_a_person, part_of, reached_by, score
 
 
 class TestWhereFilesBelong(unittest.TestCase):
@@ -77,3 +77,25 @@ class TestRemovedTests(unittest.TestCase):
     def test_adding_tests_is_fine(self):
         from risk_gate import removed_tests
         self.assertEqual(removed_tests(self.diff("+    def test_new(self):")), [])
+
+
+class TestDocsOnly(unittest.TestCase):
+    def test_a_long_readme_change_gets_no_size_points(self):
+        changes = {"README.md": (135, 0)}            # PR 11 waited at 41 for this
+        total, why = score(changes, {"by-agent"})
+        self.assertTrue(docs_only(changes))
+        self.assertEqual(why[0][1], 0)
+        self.assertIn("docs only", why[0][2])
+        self.assertEqual(total, 15)                  # only the by-agent label
+
+    def test_docs_mixed_with_code_are_scored_as_usual(self):
+        changes = {"README.md": (100, 0), "components/email/email.py": (35, 0)}
+        self.assertFalse(docs_only(changes))
+        self.assertEqual(score(changes, {"by-agent"})[1][0][1], 26)
+
+    def test_a_huge_docs_change_is_scored_as_usual(self):
+        self.assertFalse(docs_only({"docs/guide.md": (501, 0)}))
+        self.assertTrue(docs_only({"docs/guide.md": (300, 200)}))
+
+    def test_no_change_is_not_docs_only(self):
+        self.assertFalse(docs_only({}))

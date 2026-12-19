@@ -37,6 +37,7 @@ jobs:
     outputs:
       held: ${{ steps.held.outputs.held }}
       base: ${{ steps.held.outputs.base }}
+      reader: ${{ steps.decide.outputs.reader }}   # docs only: ships once the diagnoser says "ship"
     permissions:
       contents: read
       actions: read         # read the ship check's report and when commits arrived
@@ -102,9 +103,9 @@ jobs:
         run: |
           gh api "repos/$REPO/statuses/$HEAD_SHA" -f state=error -f context="risk gate" \
             -f description="the gate itself failed: see the run" -f target_url="$RUN_URL" > /dev/null
-      - name: hand a held change to the diagnoser
+      - name: hand a held or docs-only change to the diagnoser
         id: held
-        if: always() && steps.decide.outcome == 'failure'
+        if: always() && (steps.decide.outcome == 'failure' || steps.decide.outputs.reader == 'yes')
         run: |
           echo "held=yes" >> "$GITHUB_OUTPUT"
           echo "base=$(python -c 'import json; print(json.load(open("pr.json"))["baseRefName"])')" >> "$GITHUB_OUTPUT"
@@ -127,6 +128,8 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      advice: ${{ steps.ask.outputs.advice }}
     permissions:
       contents: read
       actions: read         # the ship check's test output
@@ -148,9 +151,42 @@ jobs:
         with:
           python-version: "3.13"
       - name: ask the diagnoser, advice only
+        id: ask
+        env:
+          DOCS_ONLY: ${{ needs.decide.outputs.reader }}
         run: |
           if [ -z "$ANTHROPIC_API_KEY" ]; then echo "No ANTHROPIC_API_KEY secret: no diagnosis."; exit 0; fi
           git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --no-tags origin "pull/$PR/head"
           gh run download "$RUN_ID" --repo "$REPO" -n ship-check -D ship-check || echo "no test output"
           python -m pip install --quiet -r evals/requirements.txt
-          python diagnose.py --base "origin/$BASE" --head "$HEAD_SHA" --logs ship-check/logs --comment-pr "$PR"
+          python diagnose.py --base "origin/$BASE" --head "$HEAD_SHA" --logs ship-check/logs --comment-pr "$PR" \
+            $([ "$DOCS_ONLY" = yes ] && echo --docs-only)
+
+  # A docs-only change ships only if the diagnoser read it and said "ship".
+  # Its own job, so the job holding the Claude key and a pip install never
+  # gets to set statuses. Anything but "ship", or no answer at all (no key,
+  # a refusal, an error), waits for a person: it fails closed.
+  docs-verdict:
+    needs: [decide, diagnose]
+    if: always() && needs.decide.outputs.reader == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      statuses: write       # the risk gate's final word on a docs-only change
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      ADVICE: ${{ needs.diagnose.outputs.advice }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: ship only on "ship"
+        run: |
+          if [ "$ADVICE" = "ship" ]; then
+            state=success; why="ships (docs only, read by the diagnoser)"
+          else
+            state=failure; why="waits for person (docs only: the diagnoser said ${ADVICE:-nothing})"
+          fi
+          echo "$why"
+          gh api "repos/$REPO/statuses/$HEAD_SHA" -f state="$state" -f context="risk gate" \
+            -f description="$why" -f target_url="$RUN_URL" > /dev/null
