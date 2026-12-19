@@ -10,32 +10,21 @@ pull requests and a real Claude model. Every claim below links to the pull
 request or run that shows it.
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 30, "rankSpacing": 40}}}%%
 flowchart TB
-    PR(["An AI agent opens a pull request"])
-
-    subgraph before ["Before merge: should this change ship?"]
-        C["Checks<br/>every part's tests, 3 runs each"]
-        G{"Risk gate<br/>runs from main,<br/>never the PR's code"}
-        D["Claude diagnoser<br/>says what broke<br/>advice only"]
-        P["A person decides"]
-        X["Blocked<br/>fix and push again"]
+    subgraph before ["1 · Before merge: should it ship?"]
+        direction LR
+        PR(["Pull request"]) --> G{"Tests +<br/>risk gate"}
+        G -- ships --> M[["Merge"]]
+        G -- waits --> D["Claude<br/>advice"] --> P["Person<br/>decides"] --> M
+        G -- blocked --> X["Fix it"]
     end
-
-    subgraph after ["After merge: does it hurt customers?"]
-        R["Canary release<br/>10% → 50% → everyone"]
-        OK(["Promoted to everyone"])
-        RB["Rolled back<br/>in about 3 seconds"]
-        B[("Error budget<br/>300 wrong answers<br/>per 30 days")]
+    subgraph after ["2 · After merge: does it hurt customers?"]
+        direction LR
+        R["Canary<br/>10% → 50% → all"] -- healthy --> OK(["Everyone"])
+        R -- "hurts customers" --> RB["Rollback<br/>in ~3 s"] --> B[("Error budget<br/>spent: every change<br/>waits for a person")]
     end
-
-    PR --> C --> G
-    G -- "low risk: ships" --> M
-    G -- "risky: waits" --> D --> P -- "approves" --> M
-    G -- "tests fail" --> X
-    M[["Merge to main"]] --> R
-    R -- "healthy" --> OK
-    R -- "wrong answers, slower,<br/>memory or CPU up" --> RB --> B
-    B -. "spent: every change<br/>waits for a person" .-> G
+    before --> after
 
     classDef good fill:#d8f3dc,stroke:#2d6a4f,color:#1b4332
     classDef bad fill:#ffe0e0,stroke:#b42318,color:#7a1010
@@ -46,7 +35,7 @@ flowchart TB
     class X,RB bad
     class P human
     class D ai
-    class PR,C,G,M,R,B step
+    class PR,G,M,R,B step
     style before fill:none,stroke:#98a2b3,stroke-dasharray:5 5
     style after fill:none,stroke:#98a2b3,stroke-dasharray:5 5
 ```
