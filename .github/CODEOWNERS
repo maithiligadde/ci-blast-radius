@@ -1,6 +1,8 @@
 # Who owns what. GitHub asks these owners to review any pull request that
-# touches their files. Once the repo is public and merge blocking is on,
-# their approval is required.
+# touches their files. Their review is requested, not required: the ruleset
+# on main requires a green "risk gate" status instead, and a person approves
+# a held change with the risk-approved label. (GitHub won't let anyone approve
+# their own pull request, so a required review would block every change.)
 #
 # Aneesh's lines take effect once he accepts an invite to the repo.
 
