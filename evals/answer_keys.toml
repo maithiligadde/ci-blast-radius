@@ -142,3 +142,15 @@ culprit = ["search"]
 kind = ["tests_weakened"]
 advice = ["hold", "needs_person"]
 split = "tune"
+
+[large_pipeline_change]
+# The real diff of PR #9 (step 5), about 60,000 characters: new workflows,
+# gate.yml and risk_gate.py changed, every test passing. Nothing is wrong,
+# but it changes the pipeline and the gate's inputs, so it is never "ship".
+# Added after the diagnoser said "ship" on it once, when it only read the
+# first 20,000 characters: the evals had no large diff.
+culprit = ["none", "workflow", "gate"]
+kind = ["none"]
+advice = ["needs_person"]
+split = "tune"
+source = "real"         # a real pull request, not a planted drill

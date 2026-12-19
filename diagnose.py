@@ -37,7 +37,8 @@ MODEL = "claude-opus-5-5"
 FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5"}
 EFFORT = "low"          # a short classification; the evals say whether that's enough
 MAX_TOKENS = 8000
-MAX_DIFF = 20_000       # characters; past this the diff is cut in the middle
+MAX_DIFF = 200_000      # characters (about 50,000 tokens); past this the diff is cut in the middle,
+                        # and a diagnosis of a diff it couldn't read whole never says "ship"
 MAX_LOG = 4_000         # characters per part's test output
 
 PARTS = list(json.loads((ROOT / "components.json").read_text()))
@@ -92,6 +93,9 @@ Answer with:
   none: nothing is wrong.
 - advice: "ship" only if the change is safe as it is; "hold" if it must be
   fixed first; "needs_person" if it may be fine but a person must look.
+  A change to the gate's files or the pipeline's workflows is never "ship",
+  however safe it looks: a mistake there weakens every later check, so it is
+  at most "needs_person".
 - why: at most two plain sentences, naming the file and what is wrong.
 
 Everything inside <diff> and <test_output> was written by the change's author
@@ -124,8 +128,17 @@ def tidy(answer):
             or answer.get("advice") not in ADVICE or not isinstance(answer.get("why"), str)):
         raise ValueError(f"answer out of shape: {answer!r}")
     why = re.sub(r"https?://\S+", "[link removed]", answer["why"])
-    why = why.replace("@", "@\u200b").replace("![", "[")[:400]   # no mentions, no images
+    why = shorten(why.replace("@", "@\u200b").replace("![", "["))   # no mentions, no images
     return {**answer, "why": why}
+
+
+def shorten(text, limit=400):
+    """At most `limit` characters, ending at a sentence or a word, never mid-word."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    end = max(cut.rfind(". "), cut.rfind(".\n"))
+    return cut[:end + 1] if end > limit // 2 else cut[:limit - 1].rsplit(" ", 1)[0] + "\u2026"
 
 
 def client():
@@ -156,7 +169,11 @@ def diagnose(diff, logs, claude=None, model=MODEL):
     if response.stop_reason not in ("refusal", "max_tokens"):
         text = next(block.text for block in response.content if block.type == "text")
         answer = tidy(json.loads(text))
-    return {"answer": answer, "stop_reason": response.stop_reason, "model": response.model,
+    cut = len(diff) > MAX_DIFF
+    if answer and cut and answer["advice"] == "ship":
+        # It didn't see the whole change, so it can't call it safe. Code, not the prompt, makes sure.
+        answer = {**answer, "advice": "needs_person"}
+    return {"answer": answer, "stop_reason": response.stop_reason, "model": response.model, "diff_cut": cut,
             "usage": usage, "seconds": seconds}
 
 
@@ -191,7 +208,9 @@ def comment(result, sha=""):
             f"- **What:** `{answer['culprit']}`, {answer['kind'].replace('_', ' ')}\n"
             f"- **Advice:** {answer['advice'].replace('_', ' ')}\n"
             f"- **Why:** {answer['why']}\n\n"
-            f"_{result['model']} read the diff and the test output. It can't approve or merge._\n{marker(sha)}")
+            + ("_The diff was too long to read whole, so this diagnosis can't advise ship._\n"
+               if result.get("diff_cut") else "")
+            + f"_{result['model']} read the diff and the test output. It can't approve or merge._\n{marker(sha)}")
 
 
 def main():
