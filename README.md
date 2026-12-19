@@ -10,19 +10,45 @@ pull requests and a real Claude model. Every claim below links to the pull
 request or run that shows it.
 
 ```mermaid
-flowchart LR
-    PR[Pull request] --> C[Checks<br/>tests per part, 3x]
-    C --> G{Risk gate<br/>runs from main}
-    G -->|ships| M[Merge]
-    G -->|waits for person| D[Claude diagnoser<br/>advice only]
-    D --> P[Person decides]
-    P --> M
-    G -->|blocked| X[Fix it]
-    M --> R[Canary release<br/>10% → 50% → all]
-    R -->|healthy| OK[Everyone on new version]
-    R -->|hurts customers| RB[Rolled back in seconds]
-    RB --> B[(Error budget)]
-    B -->|spent| G
+flowchart TB
+    PR(["An AI agent opens a pull request"])
+
+    subgraph before ["Before merge: should this change ship?"]
+        C["Checks<br/>every part's tests, 3 runs each"]
+        G{"Risk gate<br/>runs from main,<br/>never the PR's code"}
+        D["Claude diagnoser<br/>says what broke<br/>advice only"]
+        P["A person decides"]
+        X["Blocked<br/>fix and push again"]
+    end
+
+    subgraph after ["After merge: does it hurt customers?"]
+        R["Canary release<br/>10% → 50% → everyone"]
+        OK(["Promoted to everyone"])
+        RB["Rolled back<br/>in about 3 seconds"]
+        B[("Error budget<br/>300 wrong answers<br/>per 30 days")]
+    end
+
+    PR --> C --> G
+    G -- "low risk: ships" --> M
+    G -- "risky: waits" --> D --> P -- "approves" --> M
+    G -- "tests fail" --> X
+    M[["Merge to main"]] --> R
+    R -- "healthy" --> OK
+    R -- "wrong answers, slower,<br/>memory or CPU up" --> RB --> B
+    B -. "spent: every change<br/>waits for a person" .-> G
+
+    classDef good fill:#d8f3dc,stroke:#2d6a4f,color:#1b4332
+    classDef bad fill:#ffe0e0,stroke:#b42318,color:#7a1010
+    classDef human fill:#fff1cc,stroke:#b54708,color:#5c2c06
+    classDef ai fill:#e8e1ff,stroke:#5b3cc4,color:#2e1a7a
+    classDef step fill:#eef2f6,stroke:#475467,color:#101828
+    class OK good
+    class X,RB bad
+    class P human
+    class D ai
+    class PR,C,G,M,R,B step
+    style before fill:none,stroke:#98a2b3,stroke-dasharray:5 5
+    style after fill:none,stroke:#98a2b3,stroke-dasharray:5 5
 ```
 
 ## What each step proves
