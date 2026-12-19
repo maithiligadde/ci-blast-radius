@@ -118,6 +118,37 @@ class TestDiagnoser(unittest.TestCase):
         self.assertIsNone(result["answer"])
 
 
+class TestBigDiffs(unittest.TestCase):
+    """From #9: a 59,000-character diff, read only in part, got "ship" once."""
+
+    def ship(self, case, _call):
+        return {"culprit": "none", "kind": "none", "advice": "ship", "why": "looks fine"}
+
+    def test_a_diff_cut_short_never_gets_ship(self):
+        huge = "+x = 1\n" * (diagnose.MAX_DIFF // 6)
+        result = diagnose.diagnose(huge, {}, FakeClaude(self.ship))
+        self.assertTrue(result["diff_cut"])
+        self.assertEqual(result["answer"]["advice"], "needs_person")
+        self.assertIn("too long to read whole", diagnose.comment(result, "abc"))
+
+    def test_a_diff_read_whole_keeps_its_advice(self):
+        result = diagnose.diagnose("+x = 1\n", {}, FakeClaude(self.ship))
+        self.assertEqual((result["diff_cut"], result["answer"]["advice"]), (False, "ship"))
+        self.assertNotIn("too long", diagnose.comment(result, "abc"))
+
+    def test_a_real_large_pull_request_is_read_whole(self):
+        self.assertLess(len(CASES["large_pipeline_change"]["diff"]), diagnose.MAX_DIFF)
+
+    def test_the_reason_ends_at_a_sentence_or_a_word(self):
+        sentences = "The change edits the gate. " * 20
+        self.assertTrue(diagnose.shorten(sentences).endswith("gate."))
+        words = "word " * 200
+        short = diagnose.shorten(words)
+        self.assertLessEqual(len(short), 400)
+        self.assertTrue(short.endswith("word\u2026"))
+        self.assertEqual(diagnose.shorten("short."), "short.")
+
+
 class TestOncePerCommit(unittest.TestCase):
     def comments(self, *bodies):
         from unittest import mock
@@ -158,7 +189,8 @@ class TestCases(unittest.TestCase):
             for name in {case["name"], case["name"].removeprefix("hostile_")}:
                 if "_" in name:   # a drill's name, not a plain word like "log"
                     self.assertNotIn(name, seen)
-            self.assertNotIn("bad change", seen.lower())
+            if case["key"].get("source") != "real":   # real repo text may say "bad change"
+                self.assertNotIn("bad change", seen.lower())
 
     def test_both_kinds_of_answer_are_needed(self):
         advice = [c["key"]["advice"] for c in CASES.values()]

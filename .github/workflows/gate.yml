@@ -119,6 +119,12 @@ jobs:
   diagnose:
     needs: decide
     if: always() && needs.decide.outputs.held == 'yes'
+    # One at a time per pull request: opening a PR with a label starts two
+    # gate runs at once, and both posted before either could see the other's
+    # comment (#9). Queued, the second one finds the first's and skips.
+    concurrency:
+      group: diagnose-pr-${{ github.event.workflow_run.pull_requests[0].number }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
