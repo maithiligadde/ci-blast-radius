@@ -49,6 +49,11 @@ per drill per run, `change_id` `release-drill-<name>`, with the truth in
 where you can count the canary's mistakes: a bad release it promoted, or a
 good one it rolled back. Locally they go to `data/release_drill_events.csv`.
 
+A docs-only change (only `docs/` and `README.md`, up to 500 lines) has
+`verdict` `ships` with no size points, but on GitHub its "risk gate" status
+stays pending until the diagnoser has read it: "ship" turns it green, any
+other answer makes it wait for a person.
+
 Rules for `bad_change`:
 - In a fault drill we know the answer: `yes` for every planted fault except
   `flaky_test`, which is `no`. In that drill the change was fine and the test
