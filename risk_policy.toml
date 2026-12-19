@@ -34,6 +34,10 @@ paths = [
   "test_part.py",           # how each part's tests are run
   "drills.py",              # the drills that prove the gate works
   "diagnose.py",            # the AI that advises on held changes
+  "canary.py",              # step 5: the canary release and its rollback
+  "error_budget.py",        # the error budget and the change freeze
+  "release_drills.py",      # the rollback eval
+  "slo.toml",               # the reliability target and rollback rules
   "evals/",                 # its evals: cases, answer keys, bars
   "faults/",
   "requirements",           # package versions, if we ever add any

@@ -1,0 +1,47 @@
+# Step 5: the shop's reliability target, the canary's rollback rules, and
+# the error budget. canary.py, error_budget.py, release_drills.py and the
+# risk gate read this file.
+#
+# Every number here is a GUESS, a starting point, like risk_policy.toml.
+# Changes to it always wait for a person (risk_policy.toml).
+
+status = "guess"
+set_by = "Claude Code, as a starting point"
+
+[slo]
+# Service level objective: 99.5% of customer requests get the right answer,
+# measured over a rolling 30 days. "Right" means the right total, invoice
+# and email, not just a page that loads: a bad pricing change still answers
+# 200 OK, with the wrong total.
+objective = 0.995
+window_days = 30
+# Real traffic we expect, to size the budget: 0.5% of 30 days of requests.
+# A guess: the shop has no real customers yet.
+requests_per_day = 2000
+
+[canary]
+# A new version gets 10% of customers, then 50%, then everyone. It moves on
+# only after a whole stage with no rollback rule firing.
+stages = [10, 50, 100]
+seconds_per_stage = 3
+min_requests_for_latency = 20   # p95 over fewer requests is noise
+
+[canary.rollback_if]
+# Any one of these sends every customer back to the old version at once.
+wrong_answers_above_stable = 0.005   # share of canary answers that are wrong, minus stable's
+p95_ms_slower_by = 50                # canary p95 latency this much slower than stable's ...
+p95_times_slower = 1.5               # ... and this many times slower
+memory_growth_mb = 40                # the canary's memory grew this much since it started
+cpu_percent_above_stable = 50        # half a CPU core busier than stable
+
+[budget]
+# When the budget is spent, every change waits for a person until enough
+# bad days roll out of the 30-day window.
+freeze_at = 1.0                      # 1.0 = 100% of the budget spent
+
+[rollback_eval]
+# Bars for release_drills.py, the rollback eval.
+runs_per_drill = 3
+catch_rate_min = 1.0                 # every bad release rolled back, on every run
+false_rollback_max = 0               # no good release rolled back, on any run
+seconds_to_rollback_max = 4          # from the canary's first customer to everyone back on stable

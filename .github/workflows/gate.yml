@@ -78,6 +78,14 @@ jobs:
       - name: get the ship check's report
         if: steps.pr.outputs.current == 'yes'
         run: gh run download "$RUN_ID" --repo "$REPO" -n ship-check -D ship-check || echo "no report"
+      - name: get the error budget from the last release
+        if: steps.pr.outputs.current == 'yes'
+        run: |
+          for id in $(gh run list --repo "$REPO" --workflow release --branch main --limit 20 \
+                        --json databaseId -q '.[].databaseId'); do
+            gh run download "$id" --repo "$REPO" -n error-budget -D budget 2>/dev/null && break
+          done
+          [ -f budget/error_budget.jsonl ] && python error_budget.py budget/error_budget.jsonl || echo "No release yet: no error budget to read."
       - name: decide
         id: decide
         if: steps.pr.outputs.current == 'yes'
@@ -88,7 +96,7 @@ jobs:
           export PR_OPENED_AT=$(python -c 'import json; print(json.load(open("pr.json"))["createdAt"])')
           python risk_gate.py --base "origin/$BASE" --head "$HEAD_SHA" \
             --held-from ship-check/held.json --labels "$LABELS" --pr "$PR" \
-            --status-sha "$HEAD_SHA" --event-out event.csv
+            --status-sha "$HEAD_SHA" --event-out event.csv --budget-ledger budget/error_budget.jsonl
       - name: say so if the gate itself broke
         if: failure() && steps.pr.outputs.current == 'yes' && steps.decide.outcome != 'failure'
         run: |

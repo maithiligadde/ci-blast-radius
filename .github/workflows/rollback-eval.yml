@@ -1,0 +1,45 @@
+# Step 5, the rollback eval (release_drills.py): release known-bad versions
+# (each broken part, a deleted test, a slow version, a memory leak, a CPU hog)
+# and known-good ones through the canary, 3 times each, and check every bad
+# one is rolled back by the right signal and no good one is.
+#
+# Plain code, no AI, so it costs nothing, but it takes a few minutes, so it
+# runs only when the canary, its rules, its drills or the parts change.
+
+name: rollback eval
+
+on:
+  pull_request:
+    paths:
+      - canary.py
+      - error_budget.py
+      - release_drills.py
+      - slo.toml
+      - drills.py
+      - faults/**
+      - components/**
+      - app.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  canary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python release_drills.py
+      - name: keep the release drill rows
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: event-release-drills-run${{ github.run_id }}-${{ github.run_attempt }}
+          path: data/release_drill_events.csv
+          if-no-files-found: ignore

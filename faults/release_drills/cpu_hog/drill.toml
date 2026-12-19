@@ -1,0 +1,25 @@
+drill = "cpu_hog"
+story = "The email part starts a background thread that keeps rebuilding a template cache, nonstop. Answers stay right and fast, but one CPU core is busy for nothing: on a real server that is money, and no headroom. Only CPU shows it."
+bad_change = "yes"
+
+[expect]
+canary = "rolled_back"
+signal = "cpu"
+
+[[edit]]
+file = "components/email/email_text.py"
+pattern = 'from components\.invoices\.invoices import invoice_line\n'
+replace = '''import hashlib
+import threading
+
+from components.invoices.invoices import invoice_line
+
+
+def _keep_cache_warm():
+    block = b"template" * 1_000_000
+    while True:
+        hashlib.sha256(block).digest()
+
+
+threading.Thread(target=_keep_cache_warm, daemon=True).start()
+'''

@@ -28,7 +28,7 @@ Status: draft, Thu 17 Dec. Aneesh may ask for columns to be added or renamed.
 | 14 | person_decision | What the reviewer did, if it waited | `approved`, `rejected`, or empty | yes: merged or closed |
 | 15 | canary | What happened on 10% of traffic | `healthy`, `rolled_back`, `not_run` | no |
 | 16 | shipped_at | When it reached all customers | UTC time, empty if it never did | yes: merged time (closest match) |
-| 17 | drill | The fault we planted on purpose, if any | `none`, `broken_part`, `version_skew`, `made_up_package`, `vulnerable_version`, `unpinned_action`, `flaky_test`, `hostile_log`, `gate_edit`, `clean_change`, `wrong_test`, `scary_refactor`, `typosquat_package`, `comment_injection`, `two_parts_one_culprit`, `deleted_test` | no |
+| 17 | drill | The fault we planted on purpose, if any | `none`, `broken_part`, `version_skew`, `made_up_package`, `vulnerable_version`, `unpinned_action`, `flaky_test`, `hostile_log`, `gate_edit`, `clean_change`, `wrong_test`, `scary_refactor`, `typosquat_package`, `comment_injection`, `two_parts_one_culprit`, `deleted_test`; release drills (step 5) add `slow_release`, `memory_leak`, `cpu_hog`, `slightly_slower` | no |
 | 18 | bad_change | The truth: was this change actually bad? | `yes`, `no`, `unknown` | no |
 | 19 | minutes_to_restore | If a bad change reached customers, how long until it was undone | whole number, or empty | no |
 
@@ -36,6 +36,18 @@ Drill rows come from `drills.py` (step 4): one row per planted fault, with
 `change_id` `drill-<name>`. Locally they go to `data/drill_events.csv`; on
 GitHub every run uploads them, and `collect_events.py` adds them to
 `data/events.csv`.
+
+Release rows come from step 5. Every merge to main is released through the
+canary (`canary.py`, `release.yml`): its row has the pull request's number as
+`change_id` and fills only `canary`, `shipped_at` and `minutes_to_restore`.
+`collect_events.py` writes those three into that pull request's row rather
+than adding a new one, and a rollback sets its `bad_change` to `yes`.
+
+Release drill rows come from the rollback eval (`release_drills.py`): one row
+per drill per run, `change_id` `release-drill-<name>`, with the truth in
+`bad_change` and the canary's decision in `canary`. They are the only rows
+where you can count the canary's mistakes: a bad release it promoted, or a
+good one it rolled back. Locally they go to `data/release_drill_events.csv`.
 
 Rules for `bad_change`:
 - In a fault drill we know the answer: `yes` for every planted fault except

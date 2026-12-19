@@ -1,0 +1,16 @@
+drill = "slightly_slower"
+story = "Pricing adds a 5 ms rounding check. Customers barely notice: well inside the latency rule, so the canary should let it through. A canary that rolls this back cries wolf."
+bad_change = "no"
+
+[expect]
+canary = "promoted"
+
+[[edit]]
+file = "components/pricing/pricing.py"
+pattern = '"""Works out what an order costs\."""\n'
+replace = '"""Works out what an order costs."""\n\nimport time\n'
+
+[[edit]]
+file = "components/pricing/pricing.py"
+pattern = '    return price \* quantity'
+replace = '    time.sleep(0.005)   # check the rounding\n    return price * quantity'
